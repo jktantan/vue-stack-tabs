@@ -336,6 +336,7 @@ export const createPageComponentFactory = (options: PageComponentFactoryOptions)
         })
 
         let refreshDisposed = false
+        let hasActivatedOnce = false
         let isFlushingRefresh = false
         let queuedRefreshVersion: number | null = null
         let refreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -479,8 +480,12 @@ export const createPageComponentFactory = (options: PageComponentFactoryOptions)
           localBackParams.value = consumeBackParams(tabInfo.id!, cacheName)
         }
 
+        const emitLoaded = () => {
+          context.emit('onLoaded', { tabId: tabInfo.id!, pageId: cacheName })
+        }
+
         onMounted(() => {
-          context.emit('onLoaded')
+          emitLoaded()
           syncScrollRegistration()
           syncScrollAdapter()
           // 新页面经 Transition(out-in) 挂载时，setup 后的 microtask 可能早于 ref 赋值；
@@ -503,7 +508,10 @@ export const createPageComponentFactory = (options: PageComponentFactoryOptions)
           saveScroller(cacheName)
         })
         onActivated(() => {
-          context.emit('onLoaded')
+          // KeepAlive 首挂会依次触发 mounted 与 activated，首挂只由 mounted 上报一次；
+          // 之后每次从缓存重新激活才再次上报。
+          if (hasActivatedOnce) emitLoaded()
+          else hasActivatedOnce = true
           syncScrollRegistration()
           syncScrollAdapter()
           restoreScroller(cacheName)

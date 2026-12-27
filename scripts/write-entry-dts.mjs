@@ -28,7 +28,9 @@ const componentDeclarations = [
 
 for (const [sourceName, targetName] of componentDeclarations) {
   const source = join(distDir, sourceName)
-  if (!existsSync(source)) continue
+  if (!existsSync(source)) {
+    throw new Error(`缺少组件声明文件：${source}（请确认 vite-plugin-dts 已重新生成 dist）`)
+  }
   copyFileSync(source, join(distDir, targetName))
 }
 

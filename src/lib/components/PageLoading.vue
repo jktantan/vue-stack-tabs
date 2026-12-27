@@ -44,12 +44,16 @@ const emitter = useTabEmitter()
 const eventLoading = ref<boolean>(false)
 /** 是否显示 loading 遮罩：受控值优先，否则跟随事件 */
 const isLoading = computed<boolean>(() => props.visible ?? eventLoading.value)
-watch(isLoading, (loading) => {
-  if (!loading) return
-  // 遮罩显隐会改变 .stack-tab__cache-page-wrapper 子树层叠，先失效缓存再读取避免旧值。
-  invalidateZIndexCache('.stack-tab__cache-page-wrapper *')
-  loadingZIndex.value = getMaxZIndex('.stack-tab__cache-page-wrapper *')
-})
+watch(
+  isLoading,
+  (loading) => {
+    if (!loading) return
+    // 遮罩显隐会改变 .stack-tab__cache-page-wrapper 子树层叠，先失效缓存再读取避免旧值。
+    invalidateZIndexCache('.stack-tab__cache-page-wrapper *')
+    loadingZIndex.value = getMaxZIndex('.stack-tab__cache-page-wrapper *')
+  },
+  { immediate: true }
+)
 /** 处理 PAGE_LOADING 事件，仅当 tId 匹配时更新 */
 const handleLoadingEvent = (payload: { tId: string; value: boolean }) => {
   // 受控模式下事件不应覆盖外部传入的状态
@@ -58,8 +62,23 @@ const handleLoadingEvent = (payload: { tId: string; value: boolean }) => {
     eventLoading.value = payload.value
   }
 }
-emitter.on(TabEventType.PAGE_LOADING, handleLoadingEvent)
-onUnmounted(() => {
+let subscribed = false
+const subscribe = () => {
+  if (subscribed) return
+  subscribed = true
+  emitter.on(TabEventType.PAGE_LOADING, handleLoadingEvent)
+}
+const unsubscribe = () => {
+  if (!subscribed) return
+  subscribed = false
   emitter.off(TabEventType.PAGE_LOADING, handleLoadingEvent)
-})
+}
+// 受控模式不需要订阅；传入 undefined 切回事件驱动时再补订阅。
+const syncSubscription = () => {
+  if (props.visible === undefined) subscribe()
+  else unsubscribe()
+}
+syncSubscription()
+watch(() => props.visible, syncSubscription)
+onUnmounted(unsubscribe)
 </script>

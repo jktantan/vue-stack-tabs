@@ -1,17 +1,13 @@
 import type { LocationQueryRaw, LocationQueryValueRaw } from 'vue-router'
 import type { ITabData, IframeRefreshMode } from '../model/TabModel'
+import { MSG_OPEN_TAB } from './iframeBridge'
+import { isRecord } from './typeGuards'
 import { isAllowedTabUrl } from './urlParser'
 
 type ManagedSourceChecker = (source: MessageEventSource | null) => boolean
 
-interface StackTabsMessageEnvelope {
-  type?: unknown
-  payload?: unknown
-}
-
-const OPEN_TAB_MESSAGE_TYPES = new Set(['vue-stack-tabs:openTab', 'openTab'])
-
-import { isRecord } from './typeGuards'
+/** 新消息使用共享常量；openTab 是旧版 iframe 仍可能发送的兼容别名。 */
+const OPEN_TAB_MESSAGE_TYPES = new Set<string>([MSG_OPEN_TAB, 'openTab'])
 
 const isLocationQueryValueRaw = (value: unknown): value is LocationQueryValueRaw =>
   typeof value === 'string' || typeof value === 'number' || value === null || value === undefined
@@ -74,7 +70,7 @@ export const isStackTabsOpenTabMessage = (
   if (!isManagedSource(event.source)) return null
   if (!isRecord(event.data)) return null
 
-  const envelope = event.data as StackTabsMessageEnvelope
+  const envelope = event.data
   if (typeof envelope.type !== 'string' || !OPEN_TAB_MESSAGE_TYPES.has(envelope.type)) return null
 
   return normalizeOpenTabPayload(envelope.payload)

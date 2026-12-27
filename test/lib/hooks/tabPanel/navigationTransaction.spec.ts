@@ -50,9 +50,11 @@ describe('runNavigationTransaction', () => {
     expect(committed).toBe(false)
   })
 
-  it('配置为 rejectFailureResult 时，resolved failure 会回滚并 reject', async () => {
+  it('配置为 rejectFailureResult 时，resolved failure 会回滚一次并 reject', async () => {
     const failure = { type: 'aborted' }
     let pages = ['root']
+    let rollbacks = 0
+    let staleCleanups = 0
 
     await expect(
       runNavigationTransaction({
@@ -63,7 +65,11 @@ describe('runNavigationTransaction', () => {
         },
         navigate: () => Promise.resolve(failure),
         rollback: (snapshot) => {
+          rollbacks++
           pages = snapshot
+        },
+        cleanupStale: () => {
+          staleCleanups++
         },
         isFailureResult: (result) => result === failure,
         rejectFailureResult: true
@@ -71,6 +77,8 @@ describe('runNavigationTransaction', () => {
     ).rejects.toBe(failure)
 
     expect(pages).toEqual(['root'])
+    expect(rollbacks).toBe(1)
+    expect(staleCleanups).toBe(0)
   })
 
   it('事务过期时不回滚也不提交，避免旧导航覆盖新导航状态', async () => {

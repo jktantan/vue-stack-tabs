@@ -23,8 +23,8 @@ const MAX_DECODED_TAB_INFO_LENGTH = 2048
 const MAX_ENCODED_TAB_INFO_LENGTH = 4096
 /** URL 中 __tab 的 title 上限，避免超长标题把 payload 顶到解码上限导致 id 丢失。 */
 const MAX_TAB_TITLE_LENGTH = 256
-/** legacy 格式中 id 的合理上限，用于拒绝任意字符串伪装成标签 id。 */
-const MAX_LEGACY_TAB_ID_LENGTH = 128
+/** __tab 中 id 的合理上限（新旧格式共用），用于拒绝任意字符串伪装成标签 id。 */
+const MAX_TAB_ID_LENGTH = 128
 
 /**
  * 把 UTF-8 字符串编码为 Base64URL（无填充、`+`→`-`、`/`→`_`）。
@@ -70,12 +70,30 @@ const hasControlCharacter = (value: string): boolean => {
   return false
 }
 
+/** 校验外部传入的标签 id；不合法的统一归一化为空串，由调用方回退。 */
+const normalizeTabId = (value: unknown): string => {
+  if (typeof value !== 'string') return ''
+  const id = value
+  if (
+    id.length === 0 ||
+    id.length > MAX_TAB_ID_LENGTH ||
+    id.trim() !== id ||
+    hasControlCharacter(id)
+  ) {
+    return ''
+  }
+  return id
+}
+
 const toTabInfo = (payload: unknown): ITabBase => {
   if (!isRecord(payload)) return { ...DEFAULT_TAB_INFO }
 
   return {
-    id: typeof payload.id === 'string' ? payload.id : undefined,
-    title: typeof payload.title === 'string' ? payload.title : DEFAULT_TAB_INFO.title,
+    id: normalizeTabId(payload.id),
+    title:
+      typeof payload.title === 'string'
+        ? payload.title.slice(0, MAX_TAB_TITLE_LENGTH)
+        : DEFAULT_TAB_INFO.title,
     iframe: typeof payload.iframe === 'boolean' ? payload.iframe : DEFAULT_TAB_INFO.iframe,
     closable: typeof payload.closable === 'boolean' ? payload.closable : DEFAULT_TAB_INFO.closable,
     refreshable:
@@ -94,15 +112,12 @@ const decodeLegacyTabInfo = (tabString: string): ITabBase => {
   const tabValues: string[] = tabString.split('|')
   if (tabValues.length < 5 || tabValues.length > 6) return { ...DEFAULT_TAB_INFO }
 
-  const [id = '', title = '', iframe, closable, refreshable, mode] = tabValues
+  const [rawId = '', rawTitle = '', iframe, closable, refreshable, mode] = tabValues
   const isFlag = (value: string | undefined): value is 'Y' | 'N' => value === 'Y' || value === 'N'
-  const hasValidId =
-    id.length > 0 &&
-    id.length <= MAX_LEGACY_TAB_ID_LENGTH &&
-    id.trim() === id &&
-    !hasControlCharacter(id)
+  const id = normalizeTabId(rawId)
+  const title = rawTitle.slice(0, MAX_TAB_TITLE_LENGTH)
 
-  if (!hasValidId || !isFlag(iframe) || !isFlag(closable) || !isFlag(refreshable)) {
+  if (!id || !isFlag(iframe) || !isFlag(closable) || !isFlag(refreshable)) {
     return { ...DEFAULT_TAB_INFO }
   }
   if (mode !== undefined && mode !== '' && mode !== 'R') return { ...DEFAULT_TAB_INFO }

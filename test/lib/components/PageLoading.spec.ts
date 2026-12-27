@@ -40,8 +40,9 @@ describe('PageLoading accessibility', () => {
     expect(wrapper.get('.stack-tab-loading__spin').attributes('aria-hidden')).toBe('true')
   })
 
-  it('受控 visible 时忽略 PAGE_LOADING 事件', async () => {
+  it('受控 visible=true 首次挂载时即计算遮罩 zIndex，且不订阅事件', async () => {
     const emitter = mitt()
+    const onSpy = vi.spyOn(emitter, 'on')
     const wrapper = mount(PageLoading, {
       props: {
         tabId: 'tab-1',
@@ -55,7 +56,9 @@ describe('PageLoading accessibility', () => {
     })
 
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+    const status = wrapper.get('[role="status"]')
+    expect((status.element as HTMLElement).style.zIndex).toBe('10')
+    expect(onSpy).not.toHaveBeenCalled()
 
     emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: false })
     await wrapper.vm.$nextTick()
@@ -63,5 +66,26 @@ describe('PageLoading accessibility', () => {
 
     await wrapper.setProps({ visible: false })
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('从受控切换为事件驱动时开始监听，并在卸载后取消', async () => {
+    const emitter = mitt()
+    const onSpy = vi.spyOn(emitter, 'on')
+    const offSpy = vi.spyOn(emitter, 'off')
+    const wrapper = mount(PageLoading, {
+      props: { tabId: 'tab-1', visible: false },
+      global: { provide: { [tabEmitterKey as symbol]: emitter } }
+    })
+
+    expect(onSpy).not.toHaveBeenCalled()
+    await wrapper.setProps({ visible: undefined })
+    expect(onSpy).toHaveBeenCalledTimes(1)
+
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+
+    wrapper.unmount()
+    expect(offSpy).toHaveBeenCalledTimes(1)
   })
 })

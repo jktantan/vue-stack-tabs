@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
-import { defineComponent, h, ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { defineComponent, effectScope, h, ref } from 'vue'
 import { useScrollShadow } from '@/lib/hooks/useScrollShadow'
 import type { TabScrollShadowConfig } from '@/lib/hooks/tabScrollShadowContext'
 
@@ -192,5 +192,92 @@ describe('useScrollShadow', () => {
     expect(classEl.classList.contains('stack-tab__shadow-inset-top')).toBe(false)
     expect(classEl.classList.contains('stack-tab__shadow-inset-bottom')).toBe(false)
     expect(classEl.classList.contains('stack-tab__shadow-inset-vertical')).toBe(false)
+  })
+
+  it('没有 classTarget 时，getMetrics / onScroll 仍持续输出 state', async () => {
+    const metrics = { scrollTop: 100, clientHeight: 100, scrollHeight: 300 }
+    let trigger: () => void = () => undefined
+    let api!: ReturnType<typeof useScrollShadow>
+
+    const scope = effectScope()
+    scope.run(() => {
+      api = useScrollShadow({
+        target: () => null,
+        getMetrics: () => metrics,
+        onScroll: (listener) => {
+          trigger = listener
+          return () => {
+            trigger = () => undefined
+          }
+        }
+      })
+    })
+
+    await waitFrame()
+    expect(api.state.value).toBe('both')
+
+    metrics.scrollTop = 250
+    trigger()
+    await waitFrame()
+    expect(api.state.value).toBe('top')
+
+    scope.stop()
+  })
+
+  it('classTarget 消失后清空阴影类并把 state 重置为 none', async () => {
+    const classTarget = ref<HTMLElement | null>(null)
+    const metrics = { scrollTop: 100, clientHeight: 100, scrollHeight: 300 }
+    let trigger: () => void = () => undefined
+    let api!: ReturnType<typeof useScrollShadow>
+
+    const Host = defineComponent({
+      name: 'DetachedClassTargetHost',
+      setup() {
+        api = useScrollShadow({
+          target: () => null,
+          classTarget,
+          getMetrics: () => metrics,
+          onScroll: (listener) => {
+            trigger = listener
+            return () => {
+              trigger = () => undefined
+            }
+          }
+        })
+        return () => h('div', { ref: classTarget, 'data-test': 'class-target' })
+      }
+    })
+
+    const wrapper = mount(Host)
+    const classEl = wrapper.get('[data-test="class-target"]').element as HTMLElement
+    await waitFrame()
+    trigger()
+    await waitFrame()
+    expect(api.state.value).toBe('both')
+    expect(classEl.classList.contains('stack-tab__shadow-inset-vertical')).toBe(true)
+
+    classTarget.value = null
+    trigger()
+    await waitFrame()
+
+    expect(api.state.value).toBe('none')
+    expect(classEl.classList.contains('stack-tab__shadow-inset-vertical')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('作用域销毁会取消尚未执行的初始 attach 微任务', async () => {
+    const onScroll = vi.fn(() => () => undefined)
+    let api!: ReturnType<typeof useScrollShadow>
+    const scope = effectScope()
+    scope.run(() => {
+      api = useScrollShadow({ target: () => null, onScroll })
+    })
+
+    scope.stop()
+    await Promise.resolve()
+    await waitFrame()
+    api.sync(true)
+
+    expect(onScroll).not.toHaveBeenCalled()
   })
 })

@@ -132,19 +132,15 @@ export const resolveScrollAdapter = (instance: unknown): StackTabsScrollAdapter 
   return { scrollElement, getPosition, setPosition, getMetrics, onScroll }
 }
 
-/** 适配器是否至少具备一种位置读写能力。 */
-export const canReadScrollPosition = (adapter: StackTabsScrollAdapter | null): boolean =>
-  Boolean(adapter && (adapter.getPosition || adapter.scrollElement))
-
-/** 读取适配器位置：优先 `getPosition`，缺失时回退原生 `scrollTop / scrollLeft`。 */
+/** 读取适配器位置：优先 `getPosition`（resolve 时已归一化），缺失时回退原生 `scrollTop / scrollLeft`。 */
 export const readAdapterScrollPosition = (
   adapter: StackTabsScrollAdapter | null
 ): StackTabsScrollPosition | null => {
   if (!adapter) return null
-  if (adapter.getPosition) return normalizePosition(adapter.getPosition())
+  if (adapter.getPosition) return adapter.getPosition() ?? null
   const element = adapter.scrollElement
   if (!element) return null
-  return { top: element.scrollTop, left: element.scrollLeft }
+  return normalizePosition({ top: element.scrollTop, left: element.scrollLeft })
 }
 
 /** 写入适配器位置：优先 `setPosition`，缺失时回退原生 `scrollTop / scrollLeft`。 */
@@ -169,19 +165,14 @@ export const readAdapterScrollMetrics = (
   adapter: StackTabsScrollAdapter | null
 ): StackTabsScrollMetrics | null => {
   if (!adapter) return null
+  // resolveScrollAdapter 已归一化自定义 getMetrics，这里只补原生回退的归一化。
   const metrics = adapter.getMetrics?.()
-  if (metrics) {
-    return {
-      scrollTop: toFiniteNumber(metrics.scrollTop),
-      scrollHeight: toFiniteNumber(metrics.scrollHeight),
-      clientHeight: toFiniteNumber(metrics.clientHeight)
-    }
-  }
+  if (metrics) return metrics
   const element = adapter.scrollElement
   if (!element) return null
   return {
-    scrollTop: element.scrollTop,
-    scrollHeight: element.scrollHeight,
-    clientHeight: element.clientHeight
+    scrollTop: toFiniteNumber(element.scrollTop),
+    scrollHeight: toFiniteNumber(element.scrollHeight),
+    clientHeight: toFiniteNumber(element.clientHeight)
   }
 }

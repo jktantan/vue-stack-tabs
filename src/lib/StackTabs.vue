@@ -344,11 +344,33 @@ if (isRuntimeContextOwner) {
 const onTabActive = (id: string) => {
   emit('onActive', id)
 }
-const onComponentLoaded = () => {
+type PageLoadedPayload = { tabId?: string; pageId?: string }
+type PendingNavigation = { tabId: string; token: number }
+let pendingNavigation: PendingNavigation | null = null
+let pendingNavigationToken = 0
+
+const clearTabPendingAndTracking = (tabId: string) => {
+  if (pendingNavigation?.tabId === tabId) pendingNavigation = null
+  setTabPending(tabId, false)
+}
+
+const invalidatePendingNavigation = () => {
+  if (pendingNavigation) clearTabPendingAndTracking(pendingNavigation.tabId)
+}
+
+const onComponentLoaded = (payload?: PageLoadedPayload) => {
   // 目标页面已挂载：撤掉导航 loading（普通标签的 pending 在这里结束）。
   // 不能在导航完成时就撤：此时旧页面还没离场，会先回闪一下再切新页面。
-  const activeTab = getActiveTab()
-  if (activeTab) setTabPending(activeTab.id, false)
+  if (payload?.tabId) {
+    const topPage = getTopPage(payload.tabId)
+    // 只认目标标签当前栈顶页的挂载事件，忽略其他标签或已被替换的旧页面。
+    if (!payload.pageId || topPage?.id === payload.pageId) {
+      clearTabPendingAndTracking(payload.tabId)
+    }
+  } else {
+    const activeTab = getActiveTab()
+    if (activeTab) clearTabPendingAndTracking(activeTab.id)
+  }
   emit('onPageLoaded')
 }
 
@@ -425,7 +447,7 @@ const registerNavigationGuards = (): Array<() => void> => {
   // 单测或非路由环境可能没有安装 vue-router；此时没有可接管的导航。
   if (!router) return []
 
-  let pendingTabId = ''
+  const navigationTokens = new WeakMap<object, PendingNavigation>()
 
   const resolveTabId = (to: RouteLocationNormalized): string => {
     const encoded = to.query.__tab
@@ -480,34 +502,45 @@ const registerNavigationGuards = (): Array<() => void> => {
 
     const tabId = resolveTabId(to)
     if (!tabId || !hasTab(tabId)) return
-    // 页面已就绪（例如 updatePageState 写回 __tab 的 replace、切回缓存页）：
-    // 不设 loading，否则页面不会重新挂载，pending 没有生命周期事件来清除。
-    if (isCurrentPage(to, from, tabId)) return
 
-    // 组件已加载过（chunk 命中缓存）：导航会立即完成，不显示 loading。
-    // 同时清掉 openTab 占位时设置的 pending。
-    if (isRouteComponentLoaded(to)) {
-      if (pendingTabId === tabId) pendingTabId = ''
+    // 新的导航会取代仍在途的旧导航：先撤掉它遗留的占位。
+    invalidatePendingNavigation()
+
+    // 页面已就绪（例如 updatePageState 写回 __tab 的 replace、切回缓存页）：
+    // 不设 loading，否则页面不会重新挂载；同时清掉 openTab 占位或旧导航遗留的 pending。
+    if (isCurrentPage(to, from, tabId)) {
       setTabPending(tabId, false)
       return
     }
 
-    // 快速连续切到不同标签时，先撤掉上一个导航的占位，避免它一直转圈
-    if (pendingTabId && pendingTabId !== tabId) setTabPending(pendingTabId, false)
+    // 组件已加载过（chunk 命中缓存）：导航会立即完成，不显示 loading。
+    // 同时清掉 openTab 占位时设置的 pending。
+    if (isRouteComponentLoaded(to)) {
+      setTabPending(tabId, false)
+      return
+    }
 
-    pendingTabId = tabId
+    const token = ++pendingNavigationToken
+    pendingNavigation = { tabId, token }
+    navigationTokens.set(to, pendingNavigation)
     setTabPending(tabId, true)
   })
 
-  // 不在 afterEach 里撤 loading：目标页面还没挂载，提前撤会让旧页面回闪。
-  // pendingTabId 保留给 onError 清理导航失败的情况。
-  const removeErrorHandler = router.onError(() => {
-    const tabId = pendingTabId
-    pendingTabId = ''
-    if (tabId) setTabPending(tabId, false)
+  // 成功的导航继续等页面挂载事件再撤 loading（避免旧页面回闪）；
+  // 取消、重复、重定向等失败导航不会触发 onError，也不能触发 mounted，必须在此清理。
+  const removeAfterEach = router.afterEach((to, _from, failure) => {
+    const navigation = navigationTokens.get(to)
+    if (!navigation) return
+    navigationTokens.delete(to)
+    if (!failure || pendingNavigation?.token !== navigation.token) return
+    clearTabPendingAndTracking(navigation.tabId)
   })
 
-  return [removeBeforeEach, removeErrorHandler]
+  const removeErrorHandler = router.onError(() => {
+    invalidatePendingNavigation()
+  })
+
+  return [removeBeforeEach, removeAfterEach, removeErrorHandler]
 }
 
 onBeforeMount(() => {

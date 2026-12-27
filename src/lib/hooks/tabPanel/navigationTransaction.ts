@@ -37,25 +37,28 @@ export const runNavigationTransaction = async <TSnapshot, TResult>(
 ): Promise<TResult> => {
   const snapshot = options.apply()
 
-  try {
-    const result = await options.navigate()
-    if (options.isFailureResult?.(result)) {
-      if (options.isCurrent?.() ?? true) {
-        options.rollback(snapshot)
-      } else {
-        options.cleanupStale?.()
-      }
-      if (options.rejectFailureResult) throw result
-      return result
-    }
-    if (options.isCurrent?.() ?? true) options.commit?.()
-    return result
-  } catch (error) {
+  const rollbackOrCleanup = (): void => {
     if (options.isCurrent?.() ?? true) {
       options.rollback(snapshot)
     } else {
       options.cleanupStale?.()
     }
+  }
+
+  let result: TResult
+  try {
+    result = await options.navigate()
+  } catch (error) {
+    rollbackOrCleanup()
     throw error
   }
+
+  if (options.isFailureResult?.(result)) {
+    rollbackOrCleanup()
+    // 必须在 try/catch 之外抛出：否则会被下方 catch 当作导航异常再次回滚。
+    if (options.rejectFailureResult) throw result
+    return result
+  }
+  if (options.isCurrent?.() ?? true) options.commit?.()
+  return result
 }

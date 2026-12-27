@@ -158,6 +158,30 @@ describe('tabInfoEncoder', () => {
     expect(decoded.title.length).toBe(256)
   })
 
+  it('JSON __tab 的 id 必须非空、无首尾空白、无控制字符且不超过 128 字符', () => {
+    const encodePayload = (payload: Record<string, unknown>) =>
+      btoa(unescape(encodeURIComponent(JSON.stringify({ version: 1, title: 'ok', ...payload }))))
+
+    expect(decodeTabInfo(encodePayload({ id: 'tab-json' })).id).toBe('tab-json')
+    for (const id of ['', '   ', ' tab-json ', 'tab\n', 'tab\u0000name', 'x'.repeat(129)]) {
+      const decoded = decodeTabInfo(encodePayload({ id }))
+      expect(decoded.id, JSON.stringify(id)).toBe('')
+      expect(decoded.title).toBe('ok')
+    }
+    expect(decodeTabInfo(encodePayload({ id: 'x'.repeat(128) })).id).toBe('x'.repeat(128))
+  })
+
+  it('JSON __tab 的标题在解码时也按 256 字符截断', () => {
+    const encoded = btoa(
+      unescape(
+        encodeURIComponent(JSON.stringify({ version: 1, id: 'tab-json', title: 'T'.repeat(600) }))
+      )
+    )
+    const decoded = decodeTabInfo(encoded)
+    expect(decoded.id).toBe('tab-json')
+    expect(decoded.title).toBe('T'.repeat(256))
+  })
+
   it('crypto.randomUUID 不存在时 createId 回退为 UUID v4 格式', () => {
     const originalCrypto = globalThis.crypto
     vi.stubGlobal('crypto', {

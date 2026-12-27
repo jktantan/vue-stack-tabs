@@ -5,7 +5,6 @@
   "type": "module",
   "description": "Vue 3 multi-tab manager built on Vue Router with iframe-like tab isolation: per-tab component scope, stack-based forward/backward navigation, keep-alive page caching, scroll position memory, i18n and a Nuxt 3/4 module.",
   "files": [
-    "src/lib",
     "dist"
   ],
   "sideEffects": [
@@ -82,7 +81,7 @@
     "access": "public"
   },
   "scripts": {
-    "clean:ports": "node -e \"const { execSync } = require('child_process'); try { if (process.platform === 'win32') { execSync('netstat -ano | findstr \":18081\" | findstr \"LISTENING\"').toString().split('\\n').forEach(line => { const pid = line.trim().split(/\\s+/)[4]; if (pid) try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' }); } catch(e) {} }); execSync('netstat -ano | findstr \":18080\" | findstr \"LISTENING\"').toString().split('\\n').forEach(line => { const pid = line.trim().split(/\\s+/)[4]; if (pid) try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' }); } catch(e) {} }); } else { execSync('lsof -ti:18081 | xargs kill -9 || true', { shell: '/bin/bash' }); execSync('lsof -ti:18080 | xargs kill -9 || true', { shell: '/bin/bash' }); } console.log('✅ 端口清理完成'); } catch(e) { console.log('✅ 端口已经空闲或清理完成'); }\"",
+    "clean:ports": "node scripts/clean-ports.mjs",
     "docs:dev": "run-p docs:dev:docs docs:dev:demo",
     "docs:dev:docs": "vitepress dev docs",
     "docs:dev:demo": "vite --config vite.config.docs-demo.ts",
@@ -122,7 +121,6 @@
     "@floating-ui/utils": "^0.2.12",
     "@mdit/plugin-tasklist": "^1.1.4",
     "@popperjs/core": "^2.11.8",
-    "@rushstack/eslint-patch": "^1.16.1",
     "@tsconfig/node26": "^26.0.1",
     "@types/lodash-es": "^4.17.12",
     "@types/node": "^26.6.5",
@@ -134,8 +132,6 @@
     "@vue/devtools-api": "^8.2.1",
     "@vue/devtools-kit": "^8.2.1",
     "@vue/devtools-shared": "^8.2.1",
-    "@vue/eslint-config-prettier": "^10.2.0",
-    "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/reactivity": "^3.5.44",
     "@vue/runtime-core": "^3.5.44",
     "@vue/runtime-dom": "^3.5.44",

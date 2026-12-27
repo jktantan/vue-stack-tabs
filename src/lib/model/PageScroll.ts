@@ -16,10 +16,3 @@ export type StackTabsPageScrollMode = 'native' | 'none' | 'custom'
 /** 是否为自定义滚动组件（组件对象或函数式组件）。 */
 export const isPageScrollComponent = (value: StackTabsPageScroll): value is Component =>
   typeof value === 'function' || (typeof value === 'object' && value !== null)
-
-/** 把对外配置归一化为内部模式。 */
-export const resolvePageScrollMode = (value: StackTabsPageScroll): StackTabsPageScrollMode => {
-  if (value === 'native') return 'native'
-  if (value === 'none') return 'none'
-  return 'custom'
-}

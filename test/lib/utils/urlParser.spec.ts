@@ -101,6 +101,19 @@ describe('parseUrl', () => {
     expect(parseUrl('/p?key=')).toEqual({ path: '/p', query: { key: '' }, hash: '' })
   })
 
+  it('保留 query 值中的问号，不截断后续内容', () => {
+    expect(parseUrl('/page?redirect=/a?b=1&next=/x?y=2')).toEqual({
+      path: '/page',
+      query: { redirect: '/a?b=1', next: '/x?y=2' },
+      hash: ''
+    })
+    expect(parseUrl('/page?next=/guide?tab=1#top')).toEqual({
+      path: '/page',
+      query: { next: '/guide?tab=1' },
+      hash: '#top'
+    })
+  })
+
   it('拆分 hash，避免污染 query', () => {
     expect(parseUrl('/page?x=1#section')).toEqual({
       path: '/page',

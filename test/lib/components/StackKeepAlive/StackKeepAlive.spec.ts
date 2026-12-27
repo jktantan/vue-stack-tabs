@@ -118,6 +118,13 @@ const FallbackPage = defineComponent({
   }
 })
 
+const BareFallbackPage = defineComponent({
+  name: 'BareFallbackPage',
+  setup() {
+    return () => h('p', { 'data-test': 'bare-fallback' }, 'bare')
+  }
+})
+
 const TransitionStub = defineComponent({
   name: 'Transition',
   props: {
@@ -250,6 +257,36 @@ describe('StackKeepAlive', () => {
     expect(wrapper.find('[data-test="page-fallback"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="page-component"]').exists()).toBe(false)
     expect(pageMountedCount).toBe(0)
+  })
+
+  it('pageResolver 返回未声明 route prop 的组件时，不把 route 透传到根元素', async () => {
+    addPageMock.mockReturnValue(WrappedPageRendering as Component)
+    const wrapper = mountKeepAlive('stack-tab-swap', () => BareFallbackPage)
+    await nextTick()
+
+    const root = wrapper.find('[data-test="bare-fallback"]')
+    expect(root.exists()).toBe(true)
+    expect(root.attributes('route')).toBeUndefined()
+  })
+
+  it('pageResolver 返回声明了 route prop 的组件时，仍注入当前 route', async () => {
+    addPageMock.mockReturnValue(WrappedPageRendering as Component)
+    const wrapper = mountKeepAlive('stack-tab-swap', () => FallbackPage)
+    await nextTick()
+
+    const page = wrapper.findComponent(FallbackPage)
+    expect(page.props('route')).toMatchObject({ path: '/dashboard' })
+  })
+
+  it('pageResolver 返回 VNode 时原样渲染，不额外注入 route', async () => {
+    addPageMock.mockReturnValue(WrappedPageRendering as Component)
+    const customVNode = h('p', { 'data-test': 'resolver-vnode' }, 'custom')
+    const wrapper = mountKeepAlive('stack-tab-swap', () => customVNode)
+    await nextTick()
+
+    const root = wrapper.find('[data-test="resolver-vnode"]')
+    expect(root.exists()).toBe(true)
+    expect(root.attributes('route')).toBeUndefined()
   })
 
   it('pageResolver 返回空时继续渲染路由匹配页面', async () => {

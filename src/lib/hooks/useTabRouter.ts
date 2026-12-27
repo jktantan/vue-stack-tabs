@@ -1,5 +1,5 @@
 import type { LocationQueryRaw, RouteLocationPathRaw } from 'vue-router'
-import { isNavigationFailure, useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, useRouter } from 'vue-router'
 
 import useTabPanel from './useTabPanel'
 import { resolveTabPageContext } from './tabPageContext'
@@ -15,7 +15,7 @@ import { TabEventType, useTabEmitter } from './useTabEventBus'
 
 import { runNavigationTransaction } from './tabPanel/navigationTransaction'
 
-import { createPageId } from '../utils/tabInfoEncoder'
+import { createPageId, encodeTabInfo } from '../utils/tabInfoEncoder'
 
 /**
  * useTabRouter - 标签内路由 Hook
@@ -42,7 +42,6 @@ export default function useTabRouter() {
    */
   const pageId = pageContext?.pageId ?? ''
 
-  const route = useRoute()
   const router = useRouter()
   const emitter = useTabEmitter()
   const {
@@ -60,14 +59,6 @@ export default function useTabRouter() {
     setTabPending
   } = useTabPanel()
 
-  /**
-   * 当前标签的编码信息字符串，存于 URL query.__tab。
-   * 每次 forward 时必须将此值一并带入新页面的 query，
-   * 确保 StackTabs 在 updatePageState 解析路由时能识别该请求归属于哪个标签，
-   * 而不是错误地新建一个陌生标签。
-   */
-  const tabInfo = route.query.__tab as string
-
   /** 注册需记录滚动位置的容器选择器，供 useTabPanel 在 deactivated/activated 时保存/恢复 */
   const addScrollTarget = (...selectors: string[]) => {
     addPageScroller(pageId, ...selectors)
@@ -82,23 +73,27 @@ export default function useTabRouter() {
     const tab = getTab(tabId)
     const targetQuery = (to.query || {}) as LocationQueryRaw
     const targetPath = normalizePathname(to.path)
+    const targetHash = to.hash || undefined
 
     if (tab) {
       const top = getTopPage(tab.id)
-      if (top && top.path === targetPath) {
-        if (isSameQueryIgnoringReserved(targetQuery, top.query || {})) {
-          if (!tab.active) {
-            activateTab(tab.id)
-          }
-          return
+      if (
+        top &&
+        top.path === targetPath &&
+        (top.hash ?? '') === (targetHash ?? '') &&
+        isSameQueryIgnoringReserved(targetQuery, top.query || {})
+      ) {
+        if (!tab.active) {
+          activateTab(tab.id)
         }
+        return
       }
     }
 
-    // __tab 是 StackTabs 解析路由归属标签的关键：强制使用当前标签的编码，
-    // 业务 query 传入同名 key 时也不能把导航带到其它标签。
+    // __tab 是 StackTabs 解析路由归属标签的关键：每次导航按标签当前元数据重新编码，
+    // 既保留最新标题，也避免业务 query 的同名 key 把导航带到其它标签。
     const query: LocationQueryRaw = { ...omitStackTabsReservedQuery(targetQuery) }
-    if (typeof tabInfo === 'string' && tabInfo) query.__tab = tabInfo
+    if (tab) query.__tab = encodeTabInfo(tab)
     const transactionVersion = ++navigationVersion
     emitter.emit(TabEventType.FORWARD)
 
@@ -112,12 +107,13 @@ export default function useTabRouter() {
             id: optimisticPageId,
             tabId: tab.id,
             path: targetPath,
-            query: cloneLocationQuery(query)
+            query: cloneLocationQuery(query),
+            hash: targetHash
           })
         }
         return snapshot
       },
-      navigate: () => router.push({ path: to.path, query }),
+      navigate: () => router.push({ path: to.path, query, hash: targetHash }),
       rollback: (snapshot) => {
         if (tab) replacePages(tab.id, snapshot)
       },
@@ -158,6 +154,7 @@ export default function useTabRouter() {
       const parsed = parseUrl(to)
       const targetQuery = parsed.query || {}
       const targetPath = normalizePathname(parsed.path)
+      const targetHash = parsed.hash || undefined
       let found = false
 
       for (let i = pages.length - 2; i >= 0; i--) {
@@ -165,6 +162,7 @@ export default function useTabRouter() {
         const page = pages[i]
         if (
           page?.path === targetPath &&
+          (page.hash ?? '') === (targetHash ?? '') &&
           isSameQueryIgnoringReserved(targetQuery, page?.query || {})
         ) {
           found = true
@@ -216,12 +214,13 @@ export default function useTabRouter() {
     const targetQueryWithTab: LocationQueryRaw = {
       ...omitStackTabsReservedQuery(target.query || {})
     }
-    if (typeof tabInfo === 'string' && tabInfo) targetQueryWithTab.__tab = tabInfo
+    targetQueryWithTab.__tab = encodeTabInfo(tab)
     const transactionVersion = ++navigationVersion
 
     runNavigationTransaction({
       apply: () => originalPages,
-      navigate: () => router.push({ path: target.path, query: targetQueryWithTab }),
+      navigate: () =>
+        router.push({ path: target.path, query: targetQueryWithTab, hash: target.hash }),
       rollback: (snapshot) => replacePages(tab.id, snapshot),
       isFailureResult: isNavigationFailure,
       isCurrent: () => navigationVersion === transactionVersion,

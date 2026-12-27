@@ -99,6 +99,8 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
   let scrollCleanup: (() => void) | null = null
   let classElement: HTMLElement | null = null
   let resizeObserver: ResizeObserver | null = null
+  /** 作用域销毁后不再接受 sync / 微任务 / 滚动回调触发的重新挂载。 */
+  let disposed = false
 
   /** 是否允许渲染阴影；关闭时仍然计算 state。 */
   const resolveEnabled = (): TabScrollShadowSides => {
@@ -121,14 +123,16 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
     // 命令式滚动组件可能没有原生滚动元素，但通过 getMetrics 提供尺寸。
     if (!attached && !options.getMetrics) return
     const nextClassTarget = resolveClassTarget()
-    if (classElement && classElement !== nextClassTarget) {
-      clearClasses(classElement)
-      classElement = null
-    }
+    if (classElement && classElement !== nextClassTarget) clearClasses(classElement)
     classElement = nextClassTarget
-    if (!classElement) return
+    if (options.classTarget && !classElement) {
+      // 显式指定了阴影挂载目标但它已不存在：不能继续报告可展示的方向。
+      state.value = 'none'
+      return
+    }
 
     // 自定义尺寸优先；返回 null 时回退到原生滚动元素。
+    // state 的计算不依赖 classElement：未配置 classTarget 或目标暂不可用时也要输出方向。
     const metrics =
       options.getMetrics?.() ??
       (attached
@@ -163,7 +167,7 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
     const enabledSides = resolveEnabled()
     const renderTopShadow = showTopShadow && enabledSides.top
     const renderBottomShadow = showBottomShadow && enabledSides.bottom
-    if (!renderTopShadow && !renderBottomShadow) {
+    if (!classElement || (!renderTopShadow && !renderBottomShadow)) {
       clearClasses(classElement)
       return
     }
@@ -176,7 +180,7 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
   }
 
   const schedule = (): void => {
-    if (rafId !== null) return
+    if (disposed || rafId !== null) return
     rafId = requestAnimationFrame(() => {
       rafId = null
       recompute()
@@ -196,6 +200,7 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
   }
 
   const attach = (force = false): void => {
+    if (disposed) return
     const el = resolveTarget(options.target)
     const onScroll = options.onScroll ?? null
     if (!el && !onScroll && !options.getMetrics) return
@@ -238,6 +243,7 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
 
   /** 重新解析目标：keep-alive 激活或 DOM 重新挂载后由调用方触发 */
   const sync = (force = false): void => {
+    if (disposed) return
     const el = resolveTarget(options.target)
     const onScroll = options.onScroll ?? null
     if (!el && !onScroll && !options.getMetrics) {
@@ -261,9 +267,13 @@ export const useScrollShadow = (options: UseScrollShadowOptions): UseScrollShado
   }
 
   // 初始挂载（target 可能是异步插入的 DOM，使用 microtask 等一帧）
-  queueMicrotask(attach)
+  // attach 内部检查 disposed，避免同 tick 销毁后微任务又挂上监听/ResizeObserver。
+  queueMicrotask(() => attach())
 
-  onScopeDispose(detach)
+  onScopeDispose(() => {
+    disposed = true
+    detach()
+  })
 
   return { sync, clear, state }
 }

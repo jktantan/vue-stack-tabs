@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Stack } from '@/lib/model/TabModel'
 import type { ITabItem, ITabPage } from '@/lib/model/TabModel'
+import { decodeTabInfo } from '@/lib/utils/tabInfoEncoder'
 
 const push = vi.fn()
 const emit = vi.fn()
@@ -136,7 +137,11 @@ describe('useTabRouter', () => {
     router.forward({ path: '/detail-next', query: targetQuery })
 
     const pushedPage = currentTab.pages.peek()
-    expect(pushedPage?.query).toEqual({ filter: 'open', __tab: 'encoded-tab' })
+    expect(pushedPage?.query).toEqual({ filter: 'open', __tab: expect.any(String) })
+    expect(decodeTabInfo(String(pushedPage?.query?.__tab))).toMatchObject({
+      id: 'tab-1',
+      title: 'Tab'
+    })
     expect(pushedPage?.query).not.toBe(targetQuery)
 
     targetQuery.filter = 'closed'
@@ -149,11 +154,13 @@ describe('useTabRouter', () => {
 
     router.forward({ path: '/next', query: { __tab: 'other-tab', foo: '1' } })
 
-    expect(push).toHaveBeenCalledWith({
-      path: '/next',
-      query: { foo: '1', __tab: 'encoded-tab' }
+    const route = push.mock.calls[0]?.[0]
+    expect(route).toMatchObject({ path: '/next', query: { foo: '1' } })
+    expect(decodeTabInfo(String(route.query.__tab))).toMatchObject({ id: 'tab-1', title: 'Tab' })
+    expect(decodeTabInfo(String(currentTab.pages.peek()?.query?.__tab))).toMatchObject({
+      id: 'tab-1',
+      title: 'Tab'
     })
-    expect(currentTab.pages.peek()?.query).toEqual({ foo: '1', __tab: 'encoded-tab' })
   })
 
   it('forward optimistic page 会浅拷贝 to.query 中的数组值', async () => {
@@ -171,5 +178,132 @@ describe('useTabRouter', () => {
       pushedPage.query.tags.push('internal-only')
     }
     expect(tags).toEqual(['a', 'b'])
+  })
+
+  it('forward 使用导航时的标签元数据写入 __tab，而不是 setup 时的旧快照', async () => {
+    const { default: useTabRouter } = await import('@/lib/hooks/useTabRouter')
+    const router = useTabRouter()
+    currentTab.title = '实时标题'
+
+    router.forward({ path: '/renamed' })
+
+    const route = push.mock.calls[0]?.[0]
+    expect(decodeTabInfo(String(route.query.__tab))).toMatchObject({
+      id: 'tab-1',
+      title: '实时标题'
+    })
+    expect(decodeTabInfo(String(currentTab.pages.peek()?.query?.__tab))).toMatchObject({
+      id: 'tab-1',
+      title: '实时标题'
+    })
+  })
+
+  it('backward 使用导航时的标签元数据写入 __tab，而不是 setup 时的旧快照', async () => {
+    const { default: useTabRouter } = await import('@/lib/hooks/useTabRouter')
+    const router = useTabRouter()
+    currentTab.title = '后退后的标题'
+
+    expect(router.backward(1)).toBe(true)
+
+    const route = push.mock.calls[0]?.[0]
+    expect(route.path).toBe('/root')
+    expect(decodeTabInfo(String(route.query.__tab))).toMatchObject({
+      id: 'tab-1',
+      title: '后退后的标题'
+    })
+  })
+
+  it('forward 保存并传递 hash，且同 path/query 的另一个 hash 仍作为新页面入栈', async () => {
+    const { default: useTabRouter } = await import('@/lib/hooks/useTabRouter')
+    const router = useTabRouter()
+
+    router.forward({ path: '/detail', query: {}, hash: '#comments' })
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(push.mock.calls[0]?.[0]).toMatchObject({
+      path: '/detail',
+      hash: '#comments'
+    })
+    expect(currentTab.pages.peek()).toMatchObject({
+      path: '/detail',
+      hash: '#comments',
+      tabId: 'tab-1'
+    })
+
+    router.forward({ path: '/detail', query: {}, hash: '#comments' })
+    expect(push).toHaveBeenCalledTimes(1)
+  })
+
+  it('forward 的 URL 与页面栈保存 hash，空的 hash 不写入页面', async () => {
+    const { default: useTabRouter } = await import('@/lib/hooks/useTabRouter')
+    const router = useTabRouter()
+
+    router.forward({ path: '/detail-next', hash: '#section' })
+    expect(push.mock.calls[0]?.[0]).toMatchObject({ path: '/detail-next', hash: '#section' })
+    expect(currentTab.pages.peek()?.hash).toBe('#section')
+
+    router.forward({ path: '/detail-empty', hash: '' })
+    expect(push.mock.calls[1]?.[0]).toMatchObject({ path: '/detail-empty', query: {} })
+    expect(push.mock.calls[1]?.[0]).toMatchObject({ hash: undefined })
+    expect(currentTab.pages.peek()?.hash).toBeUndefined()
+  })
+
+  it('backward 恢复目标页面栈项的 hash 并传给 router.push', async () => {
+    currentTab.pages = new Stack<ITabPage>([
+      {
+        id: 'page-root',
+        tabId: 'tab-1',
+        path: '/root',
+        query: { __tab: 'encoded-tab' },
+        hash: '#root-anchor'
+      },
+      {
+        id: 'page-detail',
+        tabId: 'tab-1',
+        path: '/detail',
+        query: { __tab: 'encoded-tab' },
+        hash: '#detail-anchor'
+      }
+    ])
+    const { default: useTabRouter } = await import('@/lib/hooks/useTabRouter')
+    const router = useTabRouter()
+
+    expect(router.backward(1)).toBe(true)
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(push.mock.calls[0]?.[0]).toMatchObject({
+      path: '/root',
+      hash: '#root-anchor'
+    })
+    expect(currentTab.pages.peek()?.hash).toBe('#root-anchor')
+  })
+
+  it('backward 按字符串 URL 回退时会同时匹配 hash', async () => {
+    currentTab.pages = new Stack<ITabPage>([
+      {
+        id: 'page-root',
+        tabId: 'tab-1',
+        path: '/root',
+        hash: '#root-anchor'
+      },
+      {
+        id: 'page-detail',
+        tabId: 'tab-1',
+        path: '/detail',
+        hash: '#detail-anchor'
+      }
+    ])
+    const { default: useTabRouter } = await import('@/lib/hooks/useTabRouter')
+    const router = useTabRouter()
+
+    expect(router.backward('/root#other')).toBe(false)
+    expect(push).not.toHaveBeenCalled()
+
+    expect(router.backward('/root#root-anchor')).toBe(true)
+    expect(push).toHaveBeenCalledWith({
+      path: '/root',
+      query: { __tab: expect.any(String) },
+      hash: '#root-anchor'
+    })
   })
 })

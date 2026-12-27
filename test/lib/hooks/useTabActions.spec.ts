@@ -296,6 +296,47 @@ describe('useTabActions', () => {
     expect(active).toHaveBeenCalledWith('home', false)
   })
 
+  it('新标签导航同步抛出异常时也会移除占位并恢复之前的激活标签', async () => {
+    hasTab.mockReturnValueOnce(false).mockReturnValue(true)
+    getActiveTab.mockReturnValueOnce({ id: 'home' }).mockReturnValue({ id: 'bad-tab' })
+
+    const { default: useTabActions } = await import('@/lib/hooks/useTabActions')
+    const { openTab } = useTabActions()
+
+    await expect(
+      openTab({
+        id: 'bad-tab',
+        title: '非法 iframe 路径',
+        iframe: true,
+        iframeRefreshMode: 'reload',
+        path: '\uD800'
+      })
+    ).rejects.toBeInstanceOf(URIError)
+
+    expect(addTab).toHaveBeenCalledTimes(1)
+    expect(removeTabForce).toHaveBeenCalledWith('bad-tab')
+    expect(active).toHaveBeenCalledWith('home', false)
+  })
+
+  it('renew 导航同步抛出异常时也会回滚续签状态与 refreshKey', async () => {
+    hasTab.mockReturnValue(true)
+    getTab.mockReturnValue({ id: 'tab-1', active: true, pages })
+    renewTab.mockReturnValue(rollbackRenew)
+    refreshKey.value = 7
+
+    const { default: useTabActions } = await import('@/lib/hooks/useTabActions')
+    const { openTab } = useTabActions()
+
+    await expect(
+      openTab({ id: 'tab-1', title: '续签', path: 123 as unknown as string }, true)
+    ).rejects.toBeInstanceOf(TypeError)
+
+    expect(renewTab).toHaveBeenCalledTimes(1)
+    expect(rollbackRenew).toHaveBeenCalledTimes(1)
+    expect(refreshKey.value).toBe(7)
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('getWrapper 可按 tabId 或 pageId 精确获取缓存容器，未传参数保持兼容行为', async () => {
     document.body.innerHTML = [
       '<div id="W-page-1" class="stack-tab__cache-page-wrapper"></div>',

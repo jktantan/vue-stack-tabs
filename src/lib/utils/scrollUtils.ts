@@ -21,16 +21,11 @@ export const scrollTo = ({
 }) => {
   if (!wrap) return
 
-  if (wrap.scrollTo) {
-    wrap.scrollTo({
-      left,
-      top,
-      behavior: smooth ? 'smooth' : 'auto'
-    })
-  } else {
-    wrap.scrollLeft = left
-    wrap.scrollTop = top
-  }
+  wrap.scrollTo({
+    left,
+    top,
+    behavior: smooth ? 'smooth' : 'auto'
+  })
 }
 
 /** 将指定元素滚动到容器可视区域内，支持 block/inline 对齐方式 */
@@ -41,34 +36,13 @@ export function scrollIntoView({
   inline = 'nearest'
 }: {
   el: HTMLElement
-  wrap: HTMLElement | { value: HTMLElement | null } | null
+  wrap: HTMLElement | null
   block?: ScrollLogicalPosition
   inline?: ScrollLogicalPosition
 }) {
-  const wrapEl = wrap && typeof wrap === 'object' && 'value' in wrap ? wrap.value : wrap
-  if (!el || !wrapEl) return
+  if (!el || !wrap) return
 
-  if (el.scrollIntoView) {
-    el.scrollIntoView({ behavior: 'smooth', block, inline })
-  } else {
-    const { offsetLeft, offsetTop } = el
-    let left: number
-    let top: number
-
-    if (block === 'center') {
-      top = offsetTop + (el.clientHeight - wrapEl.clientHeight) / 2
-    } else {
-      top = offsetTop
-    }
-
-    if (inline === 'center') {
-      left = offsetLeft + (el.clientWidth - wrapEl.clientWidth) / 2
-    } else {
-      left = offsetLeft
-    }
-
-    scrollTo({ wrap: wrapEl, left, top })
-  }
+  el.scrollIntoView({ behavior: 'smooth', block, inline })
 }
 
 const Z_INDEX_CEILING = 89999

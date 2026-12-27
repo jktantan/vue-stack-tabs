@@ -10,6 +10,13 @@ import type { ITabItem } from '../../model/TabModel'
 import type { StackTabsPageScroll } from '../../model/PageScroll'
 import type { TabScrollShadowConfig } from '../tabScrollShadowContext'
 
+export interface TabPanelRuntimeStateOptions {
+  maxTabCount?: number
+  pageScroll?: StackTabsPageScroll
+  scrollShadow?: TabScrollShadowConfig
+  sessionPrefix?: string
+}
+
 export interface ScrollPosition {
   top: number
   left: number
@@ -36,7 +43,9 @@ export interface TabPanelRuntimeState {
 /** sessionStorage 中存储当前激活标签的 key 后缀 */
 export const SESSION_TAB_NAME = 'stacktab-active-tab'
 
-export const createTabPanelRuntimeState = (): TabPanelRuntimeState => ({
+export const createTabPanelRuntimeState = (
+  options: TabPanelRuntimeStateOptions = {}
+): TabPanelRuntimeState => ({
   tabs: ref<ITabItem[]>([]) as Ref<ITabItem[]>,
   caches: shallowRef<string[]>([]),
   components: new Map<string, DefineComponent>(),
@@ -46,8 +55,8 @@ export const createTabPanelRuntimeState = (): TabPanelRuntimeState => ({
   scrollPositionsByPageId: new Map<string, Map<string, ScrollPosition>>(),
   isInitialized: ref<boolean>(false),
   iframeRefreshKeys: ref<Record<string, number>>({}),
-  maxTabCount: ref<number>(0),
-  pageScroll: shallowRef<StackTabsPageScroll>('none'),
-  scrollShadow: ref<TabScrollShadowConfig>(true),
-  sessionPrefix: ref<string>('')
+  maxTabCount: ref<number>(options.maxTabCount ?? 0),
+  pageScroll: shallowRef<StackTabsPageScroll>(options.pageScroll ?? 'none'),
+  scrollShadow: ref<TabScrollShadowConfig>(options.scrollShadow ?? true),
+  sessionPrefix: ref<string>(options.sessionPrefix ?? '')
 })

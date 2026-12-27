@@ -7,7 +7,7 @@
  * 每个 Vue app 只允许注册一个 <VueStackTabs> 实例。
  */
 import type { App, DefineComponent, InjectionKey, Ref, ShallowRef } from 'vue'
-import { hasInjectionContext, inject, ref, shallowRef } from 'vue'
+import { hasInjectionContext, inject, ref } from 'vue'
 import type { Emitter } from 'mitt'
 import mitt from 'mitt'
 import type { ITabItem } from '../model/TabModel'
@@ -66,21 +66,19 @@ export const stackTabsContextKey: InjectionKey<StackTabsRuntimeContext> = Symbol
 export const maximumKey: InjectionKey<Ref<boolean>> = Symbol('stackTabsMaximum')
 
 let activeRuntimeContext: StackTabsRuntimeContext | null = null
-let isFallbackRuntimeContextOwnerRegistered = false
 const runtimeContextOwnersByApp = new WeakSet<App>()
 
 /** 创建一个新的运行时上下文实例 */
 export const createStackTabsRuntimeContext = (
   options: CreateStackTabsRuntimeContextOptions = {}
 ): StackTabsRuntimeContext => {
-  const state = createTabPanelRuntimeState()
-
   return {
-    ...state,
-    maxTabCount: ref(options.maxTabCount ?? state.maxTabCount.value),
-    pageScroll: shallowRef<StackTabsPageScroll>(options.pageScroll ?? state.pageScroll.value),
-    scrollShadow: ref(options.scrollShadow ?? state.scrollShadow.value),
-    sessionPrefix: ref(options.sessionPrefix ?? state.sessionPrefix.value),
+    ...createTabPanelRuntimeState({
+      maxTabCount: options.maxTabCount,
+      pageScroll: options.pageScroll,
+      scrollShadow: options.scrollShadow,
+      sessionPrefix: options.sessionPrefix
+    }),
     iframePath: ref(options.iframePath ?? ''),
     eventBus: mitt<TabEventPayloadMap>()
   }
@@ -103,16 +101,9 @@ export const registerStackTabsRuntimeContext = (
     return true
   }
 
-  if (!options.app) {
-    if (!activeRuntimeContext) {
-      activeRuntimeContext = context
-      isFallbackRuntimeContextOwnerRegistered = true
-      return true
-    }
-    if (activeRuntimeContext === context && !isFallbackRuntimeContextOwnerRegistered) {
-      isFallbackRuntimeContextOwnerRegistered = true
-      return true
-    }
+  if (!options.app && !activeRuntimeContext) {
+    activeRuntimeContext = context
+    return true
   }
 
   const isProduction = options.isProduction ?? import.meta.env.PROD
@@ -133,7 +124,6 @@ export const unregisterStackTabsRuntimeContext = (
     runtimeContextOwnersByApp.delete(options.app)
     return
   }
-  if (activeRuntimeContext === context) isFallbackRuntimeContextOwnerRegistered = false
   if (activeRuntimeContext === context) activeRuntimeContext = null
 }
 

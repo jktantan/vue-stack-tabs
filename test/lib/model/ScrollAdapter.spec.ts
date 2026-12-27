@@ -60,6 +60,24 @@ describe('ScrollAdapter', () => {
     expect(element.scrollLeft).toBe(6)
   })
 
+  it('原生回退读取的非法数值统一归一化为 0', () => {
+    const element = document.createElement('div')
+    Object.defineProperties(element, {
+      scrollTop: { value: Number.NaN, writable: true },
+      scrollLeft: { value: Number.POSITIVE_INFINITY, writable: true },
+      scrollHeight: { value: Number.NaN },
+      clientHeight: { value: Number.NEGATIVE_INFINITY }
+    })
+    const adapter = resolveScrollAdapter({ scrollElement: element })
+
+    expect(readAdapterScrollPosition(adapter)).toEqual({ top: 0, left: 0 })
+    expect(readAdapterScrollMetrics(adapter)).toEqual({
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 0
+    })
+  })
+
   it('没有任何可用能力时返回 null', () => {
     expect(resolveScrollAdapter({})).toBeNull()
     expect(resolveScrollAdapter(null)).toBeNull()

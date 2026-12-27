@@ -180,7 +180,8 @@ const createTabPanelApi = (runtimeContext: StackTabsRuntimeContext) => {
         id: cacheName,
         tabId,
         path: pagePath,
-        query: defu(pageQuery, { __tab: encodeTabInfo(fullItem) })
+        query: defu(pageQuery, { __tab: encodeTabInfo(fullItem) }),
+        hash: isIframe ? undefined : uri.hash || undefined
       }
       const pages = new Stack<ITabPage>()
       pages.push(page)
@@ -287,11 +288,14 @@ const createTabPanelApi = (runtimeContext: StackTabsRuntimeContext) => {
       saveActiveTabToSession(tab)
       const top = getTopPage(tabId)
       if (top) {
+        // 同步栈顶的 __tab，后续切回本标签或从栈顶后退时仍携带最新标题等元数据。
+        const query = { ...cloneLocationQuery(top.query), __tab: encodeTabInfo(toTabBase(tab)) }
+        updatePage(tabId, top.id, { query })
         void Promise.resolve(
           router.replace({
             path: top.path,
-            query: { ...cloneLocationQuery(top.query), __tab: encodeTabInfo(toTabBase(tab)) },
-            hash: router.currentRoute.value.hash
+            query,
+            hash: top.hash ?? router.currentRoute.value.hash
           })
         ).catch((error: unknown) => {
           if (!import.meta.env.PROD) {
@@ -453,9 +457,20 @@ const createTabPanelApi = (runtimeContext: StackTabsRuntimeContext) => {
 
     const path = normalizePathForCache(route)
     const routeQuery = cloneRouteQuery(route, tabInfo)
-    /** path 与业务 query 都一致才算同一个页面（忽略 __tab 等保留参数） */
+    const routeHash = route.hash || undefined
+    /** path、hash 与业务 query 都一致才算同一个页面（忽略 __tab 等保留参数） */
     const isSameLocation = (candidate: ITabPage): boolean =>
-      candidate.path === path && isSameQueryIgnoringReserved(routeQuery, candidate.query || {})
+      candidate.path === path &&
+      (candidate.hash ?? '') === (routeHash ?? '') &&
+      isSameQueryIgnoringReserved(routeQuery, candidate.query || {})
+
+    const buildPage = (id: string): ITabPage => ({
+      id,
+      tabId: tabInfo.id!,
+      path,
+      query: cloneLocationQuery(routeQuery),
+      hash: routeHash
+    })
 
     let targetTab: ITabItem | null = tabInfo.id ? (getTab(tabInfo.id) as ITabItem | null) : null
     let cacheName: string
@@ -468,12 +483,7 @@ const createTabPanelApi = (runtimeContext: StackTabsRuntimeContext) => {
       } else if (top.path === path) {
         // 同 path、不同 query：按产品语义作为新页面入栈，backward 才能按 query 精确回退。
         cacheName = createPageId()
-        page = {
-          id: cacheName,
-          tabId: tabInfo.id!,
-          path,
-          query: cloneLocationQuery(routeQuery)
-        }
+        page = buildPage(cacheName)
       } else {
         const pagesList = getPages(targetTab.id)
         let foundIndex = -1
@@ -500,31 +510,16 @@ const createTabPanelApi = (runtimeContext: StackTabsRuntimeContext) => {
           cacheName = newTop ? newTop.id : createPageId()
 
           if (!newTop) {
-            page = {
-              id: cacheName,
-              tabId: tabInfo.id!,
-              path,
-              query: cloneLocationQuery(routeQuery)
-            }
+            page = buildPage(cacheName)
           }
         } else {
           cacheName = createPageId()
-          page = {
-            id: cacheName,
-            tabId: tabInfo.id!,
-            path,
-            query: cloneLocationQuery(routeQuery)
-          }
+          page = buildPage(cacheName)
         }
       }
     } else {
       cacheName = createPageId()
-      page = {
-        id: cacheName,
-        tabId: tabInfo.id!,
-        path,
-        query: cloneLocationQuery(routeQuery)
-      }
+      page = buildPage(cacheName)
     }
 
     if (isCacheMarkedForEviction(cacheName)) {
@@ -750,7 +745,7 @@ const createTabPanelApi = (runtimeContext: StackTabsRuntimeContext) => {
         activateTarget()
         return { prevActiveId, sessionSnapshot }
       },
-      navigate: () => router.push({ path: top.path, query }),
+      navigate: () => router.push({ path: top.path, query, hash: top.hash }),
       rollback: (snapshot) => {
         activateTab(snapshot.prevActiveId ?? '')
         restoreActiveTabSession(snapshot.sessionSnapshot)

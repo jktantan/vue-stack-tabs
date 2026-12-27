@@ -31,7 +31,6 @@
     </div>
     <div
       v-show="hasScroller"
-      ref="bar"
       class="stack-tab__scrollbar"
       :class="{ 'stack-tab__scrollbar--dragging': scrollDragging }"
     >
@@ -59,7 +58,7 @@
 
 <script lang="ts" setup>
 import { useI18n } from 'vue-i18n-lite'
-import { ref, onMounted, watch, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import type { ScrollData } from '../../model/TabModel'
 import {
   scrollTo as scrollToUtil,
@@ -71,8 +70,6 @@ const { t } = useI18n()
 
 /** 标签列表滚动容器 */
 const container = ref<HTMLElement | null>(null)
-/** 滚动条轨道 */
-const bar = ref<HTMLElement | null>(null)
 /** 滚动条滑块 */
 const thumb = ref<HTMLElement | null>(null)
 /** 是否正在拖拽滚动条 */
@@ -82,7 +79,6 @@ const isDisabledLeftButton = ref<boolean>(false)
 /** 右箭头是否禁用（已到最右） */
 const isDisabledRightButton = ref<boolean>(false)
 /** 是否显示左右滚动按钮：必须启用按钮模式且内容横向溢出 */
-const isScrollButtonVisible = ref<boolean>(false)
 /** 内容是否超出容器宽度，需要显示滚动条 */
 const hasScroller = ref<boolean>(false)
 /** 外层滚动区域，用于 ResizeObserver */
@@ -102,6 +98,7 @@ const props = withDefaults(
     isScrollButton: true
   }
 )
+const isScrollButtonVisible = computed(() => props.isScrollButton && hasScroller.value)
 
 /**
  * 滚动容器的尺寸与位置。
@@ -162,7 +159,6 @@ const updateScrollButtonState = () => {
 /** 更新溢出判断与滚动按钮可见性 */
 const updateScrollVisibility = () => {
   hasScroller.value = scrollData.scrollWidth > scrollData.clientWidth
-  isScrollButtonVisible.value = props.isScrollButton && hasScroller.value
 }
 
 /**
@@ -312,13 +308,6 @@ onUnmounted(() => {
   scrollContainerResizeObserver = null
   tabListResizeObserver = null
 })
-
-watch(
-  () => props.isScrollButton,
-  () => {
-    isScrollButtonVisible.value = props.isScrollButton && hasScroller.value
-  }
-)
 
 const scrollIntoView = (el: HTMLElement) => {
   scrollIntoViewUtil({ el, wrap: container.value, block: 'end', inline: 'center' })

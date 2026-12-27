@@ -9,12 +9,6 @@ import { hasInjectionContext, inject } from 'vue'
 import type { Emitter, EventType } from 'mitt'
 import { resolveStackTabsRuntimeContext, type StackTabsRuntimeContext } from './stackTabsContext'
 
-declare module '@vue/runtime-core' {
-  export interface ComponentCustomProperties {
-    $layerEmitter: Emitter<TabEventPayloadMap>
-  }
-}
-
 /** 标签相关事件类型 */
 export enum TabEventType {
   PAGE_LOADING = 'PAGE_LOADING',

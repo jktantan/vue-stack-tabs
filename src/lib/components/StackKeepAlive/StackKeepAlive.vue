@@ -13,7 +13,7 @@
 -->
 <script lang="ts" setup>
 import { h, isVNode } from 'vue'
-import type { VNode } from 'vue'
+import type { Component, VNode } from 'vue'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import useTabPanel from '../../hooks/useTabPanel'
 import type { StackTabsPageResolver } from '../../model/PageResolver'
@@ -37,11 +37,35 @@ const props = withDefaults(defineProps<StackKeepAliveProps>(), {
   pageResolver: undefined
 })
 
+type PageLoadedPayload = { tabId?: string; pageId?: string }
+
 const emit = defineEmits<{
-  loaded: []
+  loaded: [payload?: PageLoadedPayload]
 }>()
 
 const { caches, getPageRefreshVersion } = useTabPanel()
+
+/**
+ * 只为显式声明了 `route` prop 的解析结果注入路由，避免把对象透传到 DOM 或多根组件。
+ * 返回 VNode 时由调用方自行决定 props，不在此处追加。
+ */
+const getPageResolverProps = (
+  component: Component,
+  route: RouteLocationNormalizedLoaded
+): Record<string, unknown> => {
+  const declaredProps = (component as { props?: unknown }).props
+  if (Array.isArray(declaredProps) && declaredProps.includes('route')) {
+    return { route }
+  }
+  if (
+    declaredProps &&
+    typeof declaredProps === 'object' &&
+    Object.prototype.hasOwnProperty.call(declaredProps, 'route')
+  ) {
+    return { route }
+  }
+  return {}
+}
 
 const resolvePageVNode = (
   route: RouteLocationNormalizedLoaded,
@@ -53,12 +77,13 @@ const resolvePageVNode = (
     return component
   }
 
-  return isVNode(resolved) ? resolved : h(resolved, { route })
+  return isVNode(resolved) ? resolved : h(resolved, getPageResolverProps(resolved, route))
 }
 
-/** 页面组件加载完成时向父组件转发 */
-const emitLoaded = () => {
-  emit('loaded')
+/** 页面组件加载完成时向父组件转发（携带页面身份，便于只清理对应页面的 pending） */
+const emitLoaded = (payload?: PageLoadedPayload) => {
+  if (payload) emit('loaded', payload)
+  else emit('loaded')
 }
 </script>
 

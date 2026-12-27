@@ -91,29 +91,52 @@ export default function useTabActions(providedRuntimeContext?: StackTabsRuntimeC
   })
 
   /** 打开新标签；renew=true 时若已存在则清空该标签的页面栈后重新打开 */
-  const openTab = (tab: ITabData, renew = false): Promise<string | undefined> => {
-    return new Promise<string | undefined>((resolve, reject) => {
-      const tabInfo = prepareTabInfo(tab)
-      const tabId = tabInfo.id!
+  const openTab = async (tab: ITabData, renew = false): Promise<string | undefined> => {
+    const tabInfo = prepareTabInfo(tab)
+    const tabId = tabInfo.id!
+    const isExistingTab = Boolean(tabInfo.id && hasTab(tabInfo.id))
 
-      const isExistingTab = Boolean(tabInfo.id && hasTab(tabInfo.id))
+    if (isExistingTab && !renew) {
+      await active(tabId)
+      return tabInfo.id
+    }
 
-      if (isExistingTab && !renew) {
-        Promise.resolve(active(tabId)).then(() => resolve(tabInfo.id), reject)
+    if (!isExistingTab && !canAddTab()) {
+      throw new Error('Max Size')
+    }
+
+    // 占位标签出现前的激活项，导航失败时用它恢复
+    const previousActiveId = getActiveTab()?.id ?? ''
+    let rollbackRenew: (() => void) | undefined
+    let refreshKeySnapshot: number | undefined
+
+    /** 导航结束后的收尾：普通标签等页面挂载后撤 loading，失败移除占位 */
+    const finishPending = (succeeded: boolean) => {
+      if (!hasTab(tabId)) return
+
+      // renew（刷新）没有稳定的页面挂载事件，直接撤
+      if (isExistingTab) {
+        setTabPending(tabId, false)
         return
       }
 
-      if (!isExistingTab && !canAddTab()) {
-        reject(new Error('Max Size'))
+      if (succeeded) {
+        // 普通标签等目标页面挂载后由 StackTabs 的 onComponentLoaded 撤 loading；
+        // iframe 没有页面挂载事件，这里直接撤。
+        if (tabInfo.iframe) setTabPending(tabId, false)
         return
       }
 
-      // 占位标签出现前的激活项，导航失败时用它恢复
-      const previousActiveId = getActiveTab()?.id ?? ''
+      // 新标签导航失败：移除占位，并把激活项还给之前的标签。
+      // 期间用户若已切到别的标签，则只清理占位，不抢回激活态。
+      const shouldRestoreActive = getActiveTab()?.id === tabId
+      removeTabForce(tabId)
+      if (shouldRestoreActive && previousActiveId) {
+        void active(previousActiveId, false)
+      }
+    }
 
-      let rollbackRenew: (() => void) | undefined
-      let refreshKeySnapshot: number | undefined
-
+    try {
       if (renew && isExistingTab) {
         const currentTab = getTab(tabId)
         rollbackRenew = renewTab(tab)
@@ -128,52 +151,23 @@ export default function useTabActions(providedRuntimeContext?: StackTabsRuntimeC
       }
       setTabPending(tabId, true)
 
-      /** 导航结束后的收尾：普通标签等页面挂载后撤 loading，失败移除占位 */
-      const finishPending = (succeeded: boolean) => {
-        if (!hasTab(tabId)) return
-
-        // renew（刷新）没有稳定的页面挂载事件，直接撤
-        if (isExistingTab) {
-          setTabPending(tabId, false)
-          return
-        }
-
-        if (succeeded) {
-          // 普通标签等目标页面挂载后由 StackTabs 的 onComponentLoaded 撤 loading；
-          // iframe 没有页面挂载事件，这里直接撤。
-          if (tabInfo.iframe) setTabPending(tabId, false)
-          return
-        }
-
-        // 新标签导航失败：移除占位，并把激活项还给之前的标签。
-        // 期间用户若已切到别的标签，则只清理占位，不抢回激活态。
-        const shouldRestoreActive = getActiveTab()?.id === tabId
-        removeTabForce(tabId)
-        if (shouldRestoreActive && previousActiveId) {
-          void active(previousActiveId, false)
-        }
-      }
-
-      navigateToTab(tab, tabInfo, isExistingTab && renew).then(
-        () => {
-          finishPending(true)
-          resolve(tabInfo.id)
-        },
-        (error) => {
-          finishPending(false)
-          rollbackRenew?.()
-          if (refreshKeySnapshot !== undefined) refreshKey.value = refreshKeySnapshot
-          reject(error)
-        }
-      )
-    })
+      // 在 try 内 await：地址编码、URL 解析等同步抛错也走统一的失败清理。
+      await navigateToTab(tab, tabInfo, isExistingTab && renew)
+      finishPending(true)
+      return tabInfo.id
+    } catch (error) {
+      finishPending(false)
+      rollbackRenew?.()
+      if (refreshKeySnapshot !== undefined) refreshKey.value = refreshKeySnapshot
+      throw error
+    }
   }
 
   /** 执行路由跳转到标签对应页面（普通路由或 iframe 占位路由） */
   const navigateToTab = (tab: ITabData, tabInfo: ITabData, allowDuplicatedNavigation = false) => {
     const __tab = encodeTabInfo(tabInfo)
     const tabQuery = omitStackTabsReservedQuery(tab.query)
-    let query = defu(tabQuery, { __tab }) as LocationQueryRaw
+    let query: LocationQueryRaw
     let path: string
     let hash: string | undefined
 
@@ -181,14 +175,14 @@ export default function useTabActions(providedRuntimeContext?: StackTabsRuntimeC
       const url = parseUrl(tab.path)
       path = url.path
       hash = url.hash || undefined
-      query = defu(omitStackTabsReservedQuery(url.query), query, { __tab }) as LocationQueryRaw
+      // 同一键以 URL 内的 query 为准，最后统一覆盖保留参数 __tab。
       query = {
-        ...query,
+        ...(defu(omitStackTabsReservedQuery(url.query), tabQuery) as LocationQueryRaw),
         __tab
       }
     } else {
       query = {
-        ...query,
+        ...tabQuery,
         __src: encodeURIComponent(tab.path as string),
         __tab
       }

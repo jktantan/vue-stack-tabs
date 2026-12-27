@@ -11,6 +11,7 @@ import { defineComponent, h, nextTick, watch } from 'vue'
 import type { Component } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import StackTabs from '@/lib/StackTabs.vue'
+import StackKeepAlive from '@/lib/components/StackKeepAlive/StackKeepAlive.vue'
 import useTabActions from '@/lib/hooks/useTabActions'
 import useTabPanel from '@/lib/hooks/useTabPanel'
 import useTabRouter from '@/lib/hooks/useTabRouter'
@@ -247,5 +248,53 @@ describe('标签内导航的渲染耦合', () => {
     await panel().active('ext')
     await settle()
     expect(wrapper.find('iframe').attributes('src')).toBe(externalUrl)
+  })
+
+  it('首次挂载只触发一次 onPageLoaded，进入新页面后再触发一次', async () => {
+    const { wrapper, router, panel } = await mountStackTabs()
+    expect(wrapper.emitted('onPageLoaded')).toHaveLength(1)
+    const encodedTab = String(router.currentRoute.value.query.__tab)
+
+    await router.push({ path: '/slow', query: { __tab: encodedTab } })
+    await settle()
+
+    expect(panel().getTab('home')?.pending).toBeFalsy()
+    expect(wrapper.emitted('onPageLoaded')).toHaveLength(2)
+  })
+
+  it('导航被后续守卫取消后撤掉 pending 与遮罩', async () => {
+    const { router, panel, wrapper } = await mountStackTabs()
+    const encodedTab = String(router.currentRoute.value.query.__tab)
+    const stop = router.beforeEach(() => false)
+
+    try {
+      await router.push({ path: '/slow', query: { __tab: encodedTab } })
+      await settle()
+
+      expect(panel().getTab('home')?.pending).toBeFalsy()
+      expect(wrapper.find('.stack-tab__page-pending').exists()).toBe(false)
+      expect(wrapper.find('.stack-tab__page-host').classes()).not.toContain('is-pending')
+    } finally {
+      stop()
+    }
+  })
+
+  it('其他页面或旧页面的 loaded 事件不会提前撤掉待加载页面的 pending', async () => {
+    const { router, panel, wrapper } = await mountStackTabs()
+    const encodedTab = String(router.currentRoute.value.query.__tab)
+    const navigation = router.push({ path: '/slow', query: { __tab: encodedTab } })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(panel().getTab('home')?.pending).toBe(true)
+
+    const keepAlive = wrapper.findComponent(StackKeepAlive)
+    expect(keepAlive.exists()).toBe(true)
+    keepAlive.vm.$emit('loaded', { tabId: 'other-tab', pageId: 'other-page' })
+    keepAlive.vm.$emit('loaded', { tabId: 'home', pageId: 'stale-page' })
+    await nextTick()
+
+    expect(panel().getTab('home')?.pending).toBe(true)
+    await navigation
+    await settle()
+    expect(panel().getTab('home')?.pending).toBeFalsy()
   })
 })

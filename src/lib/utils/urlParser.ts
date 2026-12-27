@@ -92,12 +92,14 @@ export function parseUrl(uri: string): {
   const hashIndex = uri.indexOf('#')
   const hash = hashIndex >= 0 ? uri.slice(hashIndex) : ''
   const withoutHash = hashIndex >= 0 ? uri.slice(0, hashIndex) : uri
-  const [pathPart = '', queryPart] = withoutHash.split('?')
-  if (queryPart === undefined) {
+  const queryIndex = withoutHash.indexOf('?')
+  const pathPart = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash
+  if (queryIndex < 0) {
     return { path: pathPart, query: {}, hash }
   }
 
-  const params = new URLSearchParams(queryPart)
+  // 只按第一个 `?` 分隔：query 的值本身可能包含 `?`（如 `?redirect=/a?b=1`）。
+  const params = new URLSearchParams(withoutHash.slice(queryIndex + 1))
   const query: LocationQueryRaw = {}
   for (const [key, value] of params.entries()) {
     const existing = query[key]

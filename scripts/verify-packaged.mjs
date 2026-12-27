@@ -7,45 +7,16 @@
  * - `NodeNext` + `skipLibCheck: false`：Node ESM 项目常见配置，相对导入必须带扩展名。
  */
 import fs from 'node:fs'
-import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { basename, dirname as pathDirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { runCommand } from './run-command.mjs'
 
 const require = createRequire(import.meta.url)
 const root = join(import.meta.dirname, '..')
 
-async function run(bin, args, cwd = root, env = {}) {
-  return new Promise((resolve, reject) => {
-    const childEnv = { ...process.env, ...env }
-    // Windows 上 pnpm 是 pnpm.cmd，spawn 需要经 shell 解析；
-    // tar 等真实可执行文件直接 spawn，避免 shell 改写 Windows 路径。
-    const useShell = process.platform === 'win32' && bin === 'pnpm'
-    const child = spawn(bin, args, { cwd, env: childEnv, stdio: 'inherit', shell: useShell })
-    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))))
-  })
-}
-
-async function runCapture(bin, args, cwd = root) {
-  return new Promise((resolve, reject) => {
-    let stdout = ''
-    const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'inherit'], shell: false })
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk
-    })
-    child.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`exit ${code}`))))
-  })
-}
-
 async function runNodeScript(source, cwd = root) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', source], {
-      cwd,
-      stdio: 'inherit',
-      shell: false
-    })
-    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))))
-  })
+  await runCommand(process.execPath, ['--input-type=module', '-e', source], { cwd })
 }
 
 function readJson(filePath) {
@@ -321,7 +292,7 @@ function assertRootEntryTypes() {
 }
 
 async function packPackage(packDir) {
-  await run('pnpm', ['pack', '--pack-destination', packDir], root)
+  await runCommand('pnpm', ['pack', '--pack-destination', packDir], { cwd: root })
 
   const tarballs = fs
     .readdirSync(packDir)
@@ -342,7 +313,7 @@ async function packPackage(packDir) {
 async function assertPackedFileList(tarballPath) {
   const packDir = pathDirname(tarballPath)
   const tarballName = basename(tarballPath)
-  const fileList = await runCapture('tar', ['-tf', tarballName], packDir)
+  const fileList = await runCommand('tar', ['-tf', tarballName], { cwd: packDir, capture: true })
   const packedFiles = new Set(fileList.trim().split(/\r?\n/).filter(Boolean))
   const requiredPackedFiles = [
     'package/package.json',
@@ -361,6 +332,11 @@ async function assertPackedFileList(tarballPath) {
   for (const filePath of requiredPackedFiles) {
     if (!packedFiles.has(filePath)) throw new Error(`tarball 缺少文件：${filePath}`)
   }
+  for (const filePath of packedFiles) {
+    if (filePath === 'package/src' || filePath.startsWith('package/src/')) {
+      throw new Error(`tarball 不应包含未发布源码：${filePath}`)
+    }
+  }
 }
 
 async function extractTarballForSmoke(tempProjectDir, tarballPath) {
@@ -372,7 +348,7 @@ async function extractTarballForSmoke(tempProjectDir, tarballPath) {
   const localTarball = join(packageDir, tarballName)
   fs.copyFileSync(tarballPath, localTarball)
   try {
-    await run('tar', ['-xzf', tarballName, '--strip-components', '1'], packageDir)
+    await runCommand('tar', ['-xzf', tarballName, '--strip-components', '1'], { cwd: packageDir })
   } finally {
     fs.rmSync(localTarball, { force: true })
   }
@@ -394,25 +370,33 @@ async function verifyPackageExportsFromTarball(tarballPath) {
     if (!pkg.exports['./nuxt']) throw new Error('Nuxt export missing')
     assertExportTypesExist(packageDir, pkg.exports)
 
-    linkPeerDependency(tempProjectDir, 'vue')
-    linkPeerDependency(tempProjectDir, 'vue-router')
-    linkPeerDependency(tempProjectDir, 'element-plus')
+    // 非可选 peer 与运行时依赖以 tarball 内 package.json 为准；
+    // 可选 peer（nuxt）由 writeNuxtSmokeStubs 提供最小桩，不能指向真实安装目录。
+    const optionalPeers = pkg.peerDependenciesMeta ?? {}
+    for (const packageName of Object.keys(pkg.peerDependencies ?? {})) {
+      if (optionalPeers[packageName]?.optional) continue
+      linkDependency(
+        tempProjectDir,
+        packageName,
+        pathDirname(require.resolve(`${packageName}/package.json`))
+      )
+    }
     // 运行时依赖已设为 external，tarball smoke 需要能解析它们；
     // 真实消费者由 npm/pnpm 自动安装 dependencies。
-    linkRuntimeDependency(tempProjectDir, 'defu')
-    linkRuntimeDependency(tempProjectDir, 'mitt')
-    linkRuntimeDependency(tempProjectDir, 'vue-i18n-lite')
+    for (const packageName of Object.keys(pkg.dependencies ?? {})) {
+      linkDependency(tempProjectDir, packageName, join(root, 'node_modules', packageName))
+    }
     writeIframeBridgeTypeSmokeProject(tempProjectDir)
     writeRootEntryTypeSmokeProject(tempProjectDir)
     writeNuxtSmokeStubs(tempProjectDir)
     writeNodeNextTypeSmokeProject(tempProjectDir)
 
-    await run('pnpm', ['exec', 'tsc', '--noEmit', '--pretty', 'false'], tempProjectDir)
-    await run(
-      'pnpm',
-      ['exec', 'tsc', '-p', 'tsconfig.nodenext.json', '--pretty', 'false'],
-      tempProjectDir
-    )
+    await runCommand('pnpm', ['exec', 'tsc', '--noEmit', '--pretty', 'false'], {
+      cwd: tempProjectDir
+    })
+    await runCommand('pnpm', ['exec', 'tsc', '-p', 'tsconfig.nodenext.json', '--pretty', 'false'], {
+      cwd: tempProjectDir
+    })
 
     await runNodeScript(
       `
@@ -441,19 +425,9 @@ async function verifyPackageExportsFromTarball(tarballPath) {
   }
 }
 
-function linkPeerDependency(tempProjectDir, packageName) {
-  const packageJsonPath = require.resolve(`${packageName}/package.json`)
-  const sourcePath = pathDirname(packageJsonPath)
-  const targetPath = join(tempProjectDir, 'node_modules', packageName)
-
-  fs.mkdirSync(pathDirname(targetPath), { recursive: true })
-  fs.symlinkSync(sourcePath, targetPath, 'junction')
-}
-
-/** 链接本项目 node_modules 中的运行时依赖（external 后 tarball 不再内联它们）。 */
-function linkRuntimeDependency(tempProjectDir, packageName) {
-  const sourcePath = join(root, 'node_modules', packageName)
-  if (!fs.existsSync(sourcePath)) throw new Error(`运行时依赖未安装：${packageName}`)
+/** 为隔离的 tarball smoke 项目链接 peer / 运行时依赖，不联网安装。 */
+function linkDependency(tempProjectDir, packageName, sourcePath) {
+  if (!fs.existsSync(sourcePath)) throw new Error(`依赖未安装：${packageName}`)
   const targetPath = join(tempProjectDir, 'node_modules', packageName)
 
   fs.mkdirSync(pathDirname(targetPath), { recursive: true })

@@ -12,7 +12,7 @@ const replace = vi.fn()
 const emit = vi.fn()
 
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push, replace }),
+  useRouter: () => ({ push, replace, currentRoute: { value: { hash: '' } } }),
   isNavigationFailure: (value: unknown) =>
     typeof value === 'object' && value !== null && 'type' in value
 }))
@@ -33,14 +33,14 @@ vi.mock('@/lib/hooks/useTabEventBus', () => ({
   useTabEmitter: () => ({ emit })
 }))
 
-function mockRoute(path: string, matchedPath?: string): RouteLocationNormalizedLoaded {
+function mockRoute(path: string, matchedPath?: string, hash = ''): RouteLocationNormalizedLoaded {
   return {
     path,
     matched: [{ path: matchedPath ?? path }] as RouteLocationNormalizedLoaded['matched'],
     query: {},
     params: {},
-    hash: '',
-    fullPath: path,
+    hash,
+    fullPath: path + hash,
     name: undefined,
     meta: {},
     redirectedFrom: undefined
@@ -150,6 +150,49 @@ describe('useTabPanel', () => {
     runtime.cleanup()
   })
 
+  it('initialize 保留默认路径的 hash，addPage 仅在 hash 也一致时复用页面', async () => {
+    const runtime = await withRuntimeContext()
+    const { default: useTabPanel } = await import('@/lib/hooks/useTabPanel')
+    const panel = useTabPanel()
+    const __tab = encodeTabInfo({
+      id: 'guide',
+      title: '指南',
+      closable: true,
+      refreshable: true,
+      iframe: false
+    })
+    panel.initialize([{ id: 'guide', title: '指南', path: '/guide#intro' }])
+
+    expect(panel.getTopPage('guide')).toMatchObject({ path: '/guide', hash: '#intro' })
+
+    panel.addPage(
+      {
+        ...mockRoute('/guide', undefined, '#intro'),
+        fullPath: '/guide?__tab=x#intro',
+        query: { __tab }
+      },
+      {} as never
+    )
+    expect(panel.getPages('guide')).toHaveLength(1)
+
+    panel.addPage(
+      {
+        ...mockRoute('/guide', undefined, '#next'),
+        fullPath: '/guide?__tab=x#next',
+        query: { __tab }
+      },
+      {} as never
+    )
+    const pages = panel.getPages('guide')
+    expect(pages).toHaveLength(2)
+    expect(pages[0]?.hash).toBe('#intro')
+    expect(pages[1]?.hash).toBe('#next')
+    expect(pages[0]?.id).not.toBe(pages[1]?.id)
+
+    panel.destroy()
+    runtime.cleanup()
+  })
+
   it('尾斜杠与无尾斜杠视为同一页面，不重复入栈', async () => {
     const runtime = await withRuntimeContext()
     const { default: useTabPanel } = await import('@/lib/hooks/useTabPanel')
@@ -205,6 +248,32 @@ describe('useTabPanel', () => {
     expect(panel.updateTabTitle('dynamic', '新标题')).toBe(true)
     expect(panel.tabs.value[0]?.title).toBe('新标题')
     expect(panel.updateTabTitle('missing', 'x')).toBe(false)
+
+    panel.destroy()
+    runtime.cleanup()
+  })
+
+  it('updateTabTitle 同步更新激活栈顶的 __tab，后续地址栏同步使用最新标题', async () => {
+    const runtime = await withRuntimeContext()
+    const { default: useTabPanel } = await import('@/lib/hooks/useTabPanel')
+    const panel = useTabPanel()
+    panel.initialize([{ id: 'dynamic', title: '旧标题', path: '/dynamic#intro' }])
+    await panel.active('dynamic', false)
+    replace.mockClear()
+
+    expect(decodeTabInfo(String(panel.getTopPage('dynamic')?.query?.__tab)).title).toBe('旧标题')
+
+    expect(panel.updateTabTitle('dynamic', '新标题')).toBe(true)
+
+    const encoded = String(panel.getTopPage('dynamic')?.query?.__tab)
+    expect(decodeTabInfo(encoded)).toMatchObject({ id: 'dynamic', title: '新标题' })
+    expect(replace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/dynamic',
+        hash: '#intro',
+        query: expect.objectContaining({ __tab: encoded })
+      })
+    )
 
     panel.destroy()
     runtime.cleanup()
@@ -494,6 +563,27 @@ describe('useTabPanel', () => {
 
     expect(emit).toHaveBeenCalledWith('TAB_SCROLL_TO', { id: 'tab-1' })
     expect(push).not.toHaveBeenCalled()
+
+    panel.destroy()
+    runtime.cleanup()
+  })
+
+  it('active 切回已激活过的标签时恢复栈顶页面的 hash', async () => {
+    const runtime = await withRuntimeContext()
+    const { default: useTabPanel } = await import('@/lib/hooks/useTabPanel')
+    const panel = useTabPanel()
+    panel.initialize([
+      { id: 'tab-1', title: '第一页', path: '/one#section' },
+      { id: 'tab-2', title: '第二页', path: '/two' }
+    ])
+    await panel.active('tab-2', false)
+    push.mockClear()
+    push.mockResolvedValue(undefined)
+
+    await panel.active('tab-1')
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(push.mock.calls[0]?.[0]).toMatchObject({ path: '/one', hash: '#section' })
 
     panel.destroy()
     runtime.cleanup()

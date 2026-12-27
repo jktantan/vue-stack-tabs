@@ -14,6 +14,7 @@
  */
 import { markRaw, reactive, ref } from 'vue'
 import type { DefineComponent } from 'vue'
+import type { LocationQueryRaw } from 'vue-router'
 import type { ITabItem, ITabPage } from '../../model/TabModel'
 import { Stack } from '../../model/TabModel'
 import { clonePage } from '../../utils/urlParser'
@@ -33,9 +34,11 @@ export interface PageUpdate {
   patch: PagePatch
 }
 
-/** updatePage 允许修改的字段；页面身份与刷新版本必须通过 store 写入 */
+/** updatePage 允许修改的字段；页面身份、路由快照与刷新版本统一通过 store 写入 */
 export interface PagePatch {
   id?: string
+  query?: LocationQueryRaw
+  hash?: string
   refreshVersion?: number
   _backParams?: Record<string, unknown>
 }

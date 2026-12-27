@@ -1,4 +1,3 @@
-import { fileURLToPath, URL } from 'node:url'
 import dts from 'vite-plugin-dts'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -13,11 +12,6 @@ export default defineConfig(({ mode }) => ({
     loadVersion(),
     dts({ insertTypesEntry: true, tsconfigPath: 'tsconfig.lib.json' })
   ],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url))
-    }
-  },
   build: {
     copyPublicDir: false,
     ...(mode === 'production' && {
@@ -37,13 +31,9 @@ export default defineConfig(({ mode }) => ({
       cssFileName: 'style'
     },
     rollupOptions: {
-      external: ['vue', 'element-plus', 'vue-router', 'defu', 'mitt', 'vue-i18n-lite'],
+      external: ['vue', 'vue-router', 'defu', 'mitt', 'vue-i18n-lite'],
       output: {
-        exports: 'named',
-        globals: {
-          vue: 'Vue',
-          'vue-router': 'vueRouter'
-        }
+        exports: 'named'
       }
     }
   }

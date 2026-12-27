@@ -4,7 +4,7 @@
  * 统一管理所有 iframe 标签的 src 计算、加载状态追踪、超时检测、
  * 刷新控制、DOM ref 收集，以及 postMessage 通信。
  */
-import { computed, nextTick, onBeforeUnmount, reactive, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, watch, type Ref } from 'vue'
 import type { ITabData, ITabItem } from '../model/TabModel'
 import { toSafeTabUrl } from '../utils/urlParser'
 import { getPostMessageTargetOrigin, isStackTabsOpenTabMessage } from '../utils/stackTabsMessage'
@@ -111,16 +111,16 @@ export function useIframeManager(options: UseIframeManagerOptions) {
   }
 
   const retryIframe = (frameId: string) => {
+    // 仅重试仍存在的 iframe；已关闭的标签不能在下一次微任务里被重新建出状态/计时器。
+    if (!iframeTabs.value.some((frame) => frame.id === frameId)) return
+    clearIframeLoadTimeout(frameId)
     iframeLoadStates[frameId] = { status: 'idle' }
     iframeRefreshKeys.value = {
       ...iframeRefreshKeys.value,
       [frameId]: (iframeRefreshKeys.value[frameId] ?? 0) + 1
     }
-    // 等下一拍再设置 loading 状态，让 refreshKey watcher 先把新 src 反映到 DOM 上，
-    // 避免 loading 遮罩先于 src 变化显示，造成视觉抖动。
-    nextTick(() => {
-      setIframeLoading(frameId, { force: true })
-    })
+    // 激活中的标签由下面的 refreshKey watcher 在新的 src 生效后统一设置 loading；
+    // 非激活标签只更新刷新键，等下次激活时再进入 loading，避免重复重置计时器或提前显示遮罩。
   }
 
   const shouldShowIframeLoading = (frameId: string) =>
