@@ -142,6 +142,22 @@ describe('TabHeaderScroll scroll mode gates', () => {
     expect(wrapper.findAll('.tab-header-button-stub')).toHaveLength(2)
   })
 
+  it('动态切换 isScrollButton 时按钮随之显示和隐藏', async () => {
+    const { wrapper } = await mountScrollableHeaderScroll({
+      isScrollWheel: false,
+      isScrollButton: false
+    })
+    expect(wrapper.findAll('.tab-header-button-stub')).toHaveLength(0)
+
+    await wrapper.setProps({ isScrollButton: true })
+    await nextTick()
+    expect(wrapper.findAll('.tab-header-button-stub')).toHaveLength(2)
+
+    await wrapper.setProps({ isScrollButton: false })
+    await nextTick()
+    expect(wrapper.findAll('.tab-header-button-stub')).toHaveLength(0)
+  })
+
   it('左右滚动按钮具有非空可访问名称', async () => {
     const { wrapper } = await mountScrollableHeaderScroll({
       isScrollWheel: false,

@@ -40,10 +40,13 @@ const props = withDefaults(
 )
 const { t } = useI18n()
 const emitter = useTabEmitter()
-/** 页面内 useTabLoading() 驱动的状态 */
-const eventLoading = ref<boolean>(false)
+/**
+ * 页面内 useTabLoading() 驱动的进行中计数。
+ * 每个打开者贡献一个计数，任一关闭不会提前撤掉其他任务的遮罩。
+ */
+const eventLoadingCount = ref(0)
 /** 是否显示 loading 遮罩：受控值优先，否则跟随事件 */
-const isLoading = computed<boolean>(() => props.visible ?? eventLoading.value)
+const isLoading = computed<boolean>(() => props.visible ?? eventLoadingCount.value > 0)
 watch(
   isLoading,
   (loading) => {
@@ -58,8 +61,11 @@ watch(
 const handleLoadingEvent = (payload: { tId: string; value: boolean }) => {
   // 受控模式下事件不应覆盖外部传入的状态
   if (props.visible !== undefined) return
-  if (payload.tId === props.tabId) {
-    eventLoading.value = payload.value
+  if (payload.tId !== props.tabId) return
+  if (payload.value) {
+    eventLoadingCount.value += 1
+  } else {
+    eventLoadingCount.value = Math.max(0, eventLoadingCount.value - 1)
   }
 }
 let subscribed = false

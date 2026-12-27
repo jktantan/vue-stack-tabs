@@ -53,6 +53,7 @@ const resolveScrollElement = (selector: string): HTMLElement | null =>
 const AUTO_SCROLLER_PREFIX = '__stack-tab-auto-scroll__:'
 
 interface AutoScrollCache {
+  root: HTMLElement
   elements: HTMLElement[]
   observer: MutationObserver | null
 }
@@ -66,6 +67,7 @@ const createAutoScrollCache = (pageRoot: HTMLElement): AutoScrollCache => {
     Array.from(pageRoot.querySelectorAll<HTMLElement>('[data-stack-tab-scroll]'))
 
   const cache: AutoScrollCache = {
+    root: pageRoot,
     elements: collect(),
     observer: null
   }
@@ -96,14 +98,12 @@ const getAutoScrollCache = (pageCacheId: string): AutoScrollCache | null => {
   }
 
   let cache = autoScrollCaches.get(pageCacheId)
-  if (!cache) {
+  // 同一 pageCacheId 可能重新挂载出新的根 DOM：缓存必须跟随实际根节点，
+  // 否则会继续读取旧元素并把位置恢复到已脱离文档的节点上。
+  if (!cache || cache.root !== pageRoot) {
+    if (cache) cache.observer?.disconnect()
     cache = createAutoScrollCache(pageRoot)
     autoScrollCaches.set(pageCacheId, cache)
-  } else {
-    // 防御：检查 pageRoot 是否已被替换（极端情况：同一 pageCacheId 重新挂载）
-    if (cache.elements.length === 0 && cache.observer) {
-      cache.elements = Array.from(pageRoot.querySelectorAll<HTMLElement>('[data-stack-tab-scroll]'))
-    }
   }
   return cache
 }

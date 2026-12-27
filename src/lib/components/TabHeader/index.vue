@@ -128,23 +128,32 @@ const { closeTab, activeTab, moveTab, tabs } = useTabActions()
 /** 当前激活标签 id */
 const activeTabId = computed<string>(() => tabs.value.find((tab) => tab.active)?.id ?? '')
 
-/**
- * 将指定标签滚动到可视区域；未指定 id 时使用当前激活标签。
- * 仅在标签确实不可见时才滚动，避免干扰用户的手动滚动。
- */
-const ensureTabInView = (tabId?: string) => {
-  const scrollContainer = scrollContainerRef.value
-  if (!scrollContainer) return
-
-  const target = headerRef.value?.querySelector<HTMLElement>(
+/** 在当前标签栏中查找指定标签；未指定 id 时取激活标签。 */
+const findTabElement = (tabId?: string): HTMLElement | undefined =>
+  headerRef.value?.querySelector<HTMLElement>(
     tabId
       ? `.stack-tab__nav [role="tab"][data-tab-id="${CSS.escape(tabId)}"]`
       : '.stack-tab__nav .stack-tab__item--active'
-  )
-  const tabElement = target?.closest<HTMLElement>('.stack-tab__item')
-  if (tabElement && !scrollContainer.isInView(tabElement)) {
+  ) ?? undefined
+
+/**
+ * 将标签滚动到可视区域。仅在标签确实不可见时才滚动，避免干扰用户的手动滚动。
+ * 传入触发元素或标签内部的 role="tab" 节点均可，统一按其所属的标签项定位。
+ */
+const revealTabElement = (element?: HTMLElement) => {
+  const scrollContainer = scrollContainerRef.value
+  const tabElement = element?.closest<HTMLElement>('.stack-tab__item')
+  if (!scrollContainer || !tabElement) return
+  if (!scrollContainer.isInView(tabElement)) {
     scrollContainer.scrollIntoView(tabElement)
   }
+}
+
+/**
+ * 将指定标签滚动到可视区域；未指定 id 时使用当前激活标签。
+ */
+const ensureTabInView = (tabId?: string) => {
+  revealTabElement(findTabElement(tabId))
 }
 
 /**
@@ -277,15 +286,11 @@ const getActiveTabIndex = (): number => tabs.value.findIndex((tab) => tab.active
 
 const focusTabById = (tabId: string) => {
   nextTick(() => {
-    const activeTabElement = headerRef.value?.querySelector<HTMLElement>(
-      `.stack-tab__nav [role="tab"][data-tab-id="${CSS.escape(tabId)}"]`
-    )
+    const activeTabElement = findTabElement(tabId)
     if (!activeTabElement) return
 
     activeTabElement.focus()
-    if (scrollContainerRef.value && !scrollContainerRef.value.isInView(activeTabElement)) {
-      scrollContainerRef.value.scrollIntoView(activeTabElement)
-    }
+    revealTabElement(activeTabElement)
   })
 }
 
@@ -351,12 +356,8 @@ const handleActivateTab = (
   clickedTabElement: HTMLElement | undefined,
   isRoute: boolean
 ) => {
-  if (scrollContainerRef.value && clickedTabElement) {
-    nextTick(() => {
-      if (!scrollContainerRef.value!.isInView(clickedTabElement)) {
-        scrollContainerRef.value!.scrollIntoView(clickedTabElement)
-      }
-    })
+  if (clickedTabElement) {
+    nextTick(() => revealTabElement(clickedTabElement))
   }
   Promise.resolve(activeTab(item.id, isRoute))
     .then(() => emit('active', item.id))

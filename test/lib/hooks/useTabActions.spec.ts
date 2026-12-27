@@ -353,4 +353,12 @@ describe('useTabActions', () => {
     expect(getWrapper({ pageId: 'page-1' })).toBe(document.getElementById('W-page-1'))
     expect(getWrapper({ pageId: 'missing' })).toBeUndefined()
   })
+
+  it('同一运行时上下文复用同一组操作 API', async () => {
+    const { default: useTabActions } = await import('@/lib/hooks/useTabActions')
+    const first = useTabActions(runtimeContext as never)
+    const second = useTabActions(runtimeContext as never)
+
+    expect(second).toBe(first)
+  })
 })

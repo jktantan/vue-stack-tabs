@@ -37,9 +37,7 @@ import useTabPanel from './hooks/useTabPanel'
 import useTabActions from './hooks/useTabActions'
 import { useI18n } from 'vue-i18n-lite'
 import { useRouter } from 'vue-router'
-import type { RouteLocationNormalized, Router } from 'vue-router'
-import { decodeTabInfo } from './utils/tabInfoEncoder'
-import { isSameQueryIgnoringReserved } from './utils/urlParser'
+import type { Router } from 'vue-router'
 import { TabEventType, tabEmitterKey } from './hooks/useTabEventBus'
 import {
   createStackTabsRuntimeContext,
@@ -50,6 +48,7 @@ import {
 } from './hooks/stackTabsContext'
 import { getStackTabPanelId, getStackTabTabId } from './utils/stackTabsA11y'
 import { useIframeManager } from './hooks/useIframeManager'
+import useNavigationLoading, { type PageLoadedPayload } from './hooks/useNavigationLoading'
 type StackTabsIframeReferrerPolicy =
   | ''
   | 'no-referrer'
@@ -269,22 +268,9 @@ watch(maximum, (isMaximum) => {
   invalidateZIndexCache()
   maximumZIndex.value = isMaximum ? getMaxZIndex('body *:not(.stack-tab,.stack-tab *)') : undefined
 })
-const panelApi = isRuntimeContextOwner
-  ? useTabPanel(runtimeContext)
-  : {
-      tabs: runtimeContext.tabs,
-      iframeRefreshKeys: runtimeContext.iframeRefreshKeys,
-      destroy: () => undefined,
-      initialize: () => undefined,
-      setMaxSize: () => undefined,
-      setPageScroll: () => undefined,
-      setSessionPrefix: () => undefined,
-      hasTab: () => false,
-      getActiveTab: () => null,
-      getTopPage: () => null,
-      getComponent: () => undefined,
-      setTabPending: () => false
-    }
+// 复用运行时上下文中缓存的 API 实例：重复挂载的实例共享同一组响应式状态与视图，
+// 副作用（初始化、销毁、路由注册等）仍只由持有者实例执行。
+const panelApi = useTabPanel(runtimeContext)
 const {
   tabs,
   iframeRefreshKeys,
@@ -300,13 +286,7 @@ const {
   setTabPending
 } = panelApi
 const router = useRouter() as Router | undefined
-const tabActions = isRuntimeContextOwner
-  ? useTabActions(runtimeContext)
-  : {
-      setIFramePath: () => undefined,
-      openTab: () => Promise.resolve(undefined),
-      openInNewWindow: () => undefined
-    }
+const tabActions = useTabActions(runtimeContext)
 const { setIFramePath, openTab, openInNewWindow } = tabActions
 if (isRuntimeContextOwner) {
   setIFramePath(props.iframePath)
@@ -344,33 +324,19 @@ if (isRuntimeContextOwner) {
 const onTabActive = (id: string) => {
   emit('onActive', id)
 }
-type PageLoadedPayload = { tabId?: string; pageId?: string }
-type PendingNavigation = { tabId: string; token: number }
-let pendingNavigation: PendingNavigation | null = null
-let pendingNavigationToken = 0
+const { handlePageLoaded, registerNavigationGuards } = useNavigationLoading({
+  router,
+  pageLoading: () => props.pageLoading,
+  hasTab,
+  getActiveTab,
+  getTopPage,
+  getComponent,
+  setTabPending
+})
 
-const clearTabPendingAndTracking = (tabId: string) => {
-  if (pendingNavigation?.tabId === tabId) pendingNavigation = null
-  setTabPending(tabId, false)
-}
-
-const invalidatePendingNavigation = () => {
-  if (pendingNavigation) clearTabPendingAndTracking(pendingNavigation.tabId)
-}
-
+// 目标页面挂载后撤掉导航 loading，并把页面加载完成事件交给宿主。
 const onComponentLoaded = (payload?: PageLoadedPayload) => {
-  // 目标页面已挂载：撤掉导航 loading（普通标签的 pending 在这里结束）。
-  // 不能在导航完成时就撤：此时旧页面还没离场，会先回闪一下再切新页面。
-  if (payload?.tabId) {
-    const topPage = getTopPage(payload.tabId)
-    // 只认目标标签当前栈顶页的挂载事件，忽略其他标签或已被替换的旧页面。
-    if (!payload.pageId || topPage?.id === payload.pageId) {
-      clearTabPendingAndTracking(payload.tabId)
-    }
-  } else {
-    const activeTab = getActiveTab()
-    if (activeTab) clearTabPendingAndTracking(activeTab.id)
-  }
+  handlePageLoaded(payload)
   emit('onPageLoaded')
 }
 
@@ -434,114 +400,7 @@ if (isRuntimeContextOwner) {
   emitter.on(TabEventType.REFRESH_IFRAME_POSTMESSAGE, handleRefreshIframePostMessage)
 }
 
-/**
- * 导航级 loading：把「导航开始 → 导航结束」映射到目标标签的 pending。
- *
- * openTab 的占位只覆盖「新标签」；标签内前进/后退、浏览器前进/后退同样要等
- * 页面 chunk，这里统一用全局路由守卫驱动。首屏导航发生在 <StackTabs> 挂载前，
- * 由宿主的 SPA loading 模板负责。
- */
 let removeNavigationGuards: Array<() => void> = []
-
-const registerNavigationGuards = (): Array<() => void> => {
-  // 单测或非路由环境可能没有安装 vue-router；此时没有可接管的导航。
-  if (!router) return []
-
-  const navigationTokens = new WeakMap<object, PendingNavigation>()
-
-  const resolveTabId = (to: RouteLocationNormalized): string => {
-    const encoded = to.query.__tab
-    if (typeof encoded === 'string') {
-      const info = decodeTabInfo(encoded)
-      if (info.id) return info.id
-    }
-    return getActiveTab()?.id ?? ''
-  }
-
-  /** 目标地址是否已经是该标签的已加载页面（页面已就绪，不需要 loading） */
-  const isCurrentPage = (
-    to: RouteLocationNormalized,
-    from: RouteLocationNormalized,
-    tabId: string
-  ): boolean => {
-    // 只是写回/修正 __tab 的 replace：地址没变，不需要 loading
-    if (to.path === from.path && isSameQueryIgnoringReserved(to.query, from.query)) {
-      return true
-    }
-
-    const top = getTopPage(tabId)
-    // 乐观页面（forward 已入栈但组件还没加载）不能算已就绪
-    if (!top || !getComponent(top.id)) return false
-
-    const path = to.path.endsWith('/') ? to.path.slice(0, -1) : to.path
-    if (top.path !== path) return false
-    return isSameQueryIgnoringReserved(to.query, top.query ?? {})
-  }
-
-  /**
-   * 路由组件是否已经加载过（chunk 命中缓存）。
-   *
-   * 首次访问时 record.components.default 还是 `() => import()`；
-   * vue-router 导航完成后会把它替换成已解析的组件对象。
-   * 已加载的页面不需要 loading：导航会立即提交，页面挂载也很快。
-   */
-  const isRouteComponentLoaded = (to: RouteLocationNormalized): boolean => {
-    for (const record of to.matched) {
-      const component = record.components?.default
-      if (!component) continue
-      if (typeof component === 'function') return false
-      if ((component as { __asyncLoader?: unknown }).__asyncLoader) return false
-    }
-    return true
-  }
-
-  const removeBeforeEach = router.beforeEach((to, from) => {
-    // 内网等快速环境可关闭加载态：既不显示遮罩，也不隐藏旧页面
-    if (!props.pageLoading) return
-    if (to.fullPath === from.fullPath) return
-
-    const tabId = resolveTabId(to)
-    if (!tabId || !hasTab(tabId)) return
-
-    // 新的导航会取代仍在途的旧导航：先撤掉它遗留的占位。
-    invalidatePendingNavigation()
-
-    // 页面已就绪（例如 updatePageState 写回 __tab 的 replace、切回缓存页）：
-    // 不设 loading，否则页面不会重新挂载；同时清掉 openTab 占位或旧导航遗留的 pending。
-    if (isCurrentPage(to, from, tabId)) {
-      setTabPending(tabId, false)
-      return
-    }
-
-    // 组件已加载过（chunk 命中缓存）：导航会立即完成，不显示 loading。
-    // 同时清掉 openTab 占位时设置的 pending。
-    if (isRouteComponentLoaded(to)) {
-      setTabPending(tabId, false)
-      return
-    }
-
-    const token = ++pendingNavigationToken
-    pendingNavigation = { tabId, token }
-    navigationTokens.set(to, pendingNavigation)
-    setTabPending(tabId, true)
-  })
-
-  // 成功的导航继续等页面挂载事件再撤 loading（避免旧页面回闪）；
-  // 取消、重复、重定向等失败导航不会触发 onError，也不能触发 mounted，必须在此清理。
-  const removeAfterEach = router.afterEach((to, _from, failure) => {
-    const navigation = navigationTokens.get(to)
-    if (!navigation) return
-    navigationTokens.delete(to)
-    if (!failure || pendingNavigation?.token !== navigation.token) return
-    clearTabPendingAndTracking(navigation.tabId)
-  })
-
-  const removeErrorHandler = router.onError(() => {
-    invalidatePendingNavigation()
-  })
-
-  return [removeBeforeEach, removeAfterEach, removeErrorHandler]
-}
 
 onBeforeMount(() => {
   if (!isRuntimeContextOwner) return

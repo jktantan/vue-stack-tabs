@@ -224,6 +224,44 @@ describe('ContextMenu accessibility', () => {
     expect(keys).toEqual(['Duplicate-stack-tab__icon stack-tab__icon--pin stack-tab__icon--mask'])
   })
 
+  it('内置菜单按固定顺序渲染图标，iframe 标签追加新窗口打开项', async () => {
+    const wrapper = mountMenu([], {
+      index: 1,
+      max: 3,
+      tabItem: makeTab({ iframe: true, url: 'https://example.com/report' })
+    })
+    const items = wrapper.findAll('[role="menuitem"]')
+
+    expect(items.map((item) => item.text())).toEqual([
+      'VueStackTab.reload',
+      'VueStackTab.reloadAll',
+      'VueStackTab.close',
+      'VueStackTab.closeLeft',
+      'VueStackTab.closeRight',
+      'VueStackTab.closeOthers',
+      'VueStackTab.closeAll',
+      'VueStackTab.openInNewWindow'
+    ])
+    expect(items.map((item) => item.get('.stack-tab__context-menu-icon').classes().at(-2))).toEqual(
+      [
+        'stack-tab__icon--reload',
+        'stack-tab__icon--reload-all',
+        'stack-tab__icon--close',
+        'stack-tab__icon--close-lefts',
+        'stack-tab__icon--close-rights',
+        'stack-tab__icon--close-others',
+        'stack-tab__icon--close-all',
+        'stack-tab__icon--open'
+      ]
+    )
+    expect(items.some((item) => item.attributes('disabled') !== undefined)).toBe(false)
+
+    await items[7]?.trigger('click')
+
+    expect(openInNewWindowMock).toHaveBeenCalledWith('tab-1')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('自定义菜单使用稳定 key 并点击后关闭菜单', async () => {
     const customCallback = vi.fn()
     const wrapper = mountMenu([

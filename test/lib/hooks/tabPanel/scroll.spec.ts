@@ -197,4 +197,37 @@ describe('tabPanel scroll', () => {
     scroll.restoreScroller(pageId)
     expect(position).toEqual({ top: 90, left: 9 })
   })
+
+  it('页面根节点被替换后改用新根节点记录和恢复自动滚动容器', () => {
+    const pageId = 'page-root-replaced'
+    const root = document.createElement('div')
+    root.id = `W-${pageId}`
+    const oldScroller = document.createElement('div')
+    oldScroller.dataset.stackTabScroll = ''
+    oldScroller.scrollTop = 50
+    root.append(oldScroller)
+    document.body.append(root)
+
+    const scroll = createTabPanelScroll(createStackTabsRuntimeContext())
+    scroll.addPageScroller(pageId, `#W-${pageId}`)
+    scroll.saveScroller(pageId)
+
+    const replacement = document.createElement('div')
+    replacement.id = `W-${pageId}`
+    const newScroller = document.createElement('div')
+    newScroller.dataset.stackTabScroll = ''
+    newScroller.scrollTop = 300
+    newScroller.scrollLeft = 30
+    replacement.append(newScroller)
+    root.replaceWith(replacement)
+
+    scroll.saveScroller(pageId)
+    newScroller.scrollTop = 0
+    newScroller.scrollLeft = 0
+    scroll.restoreScroller(pageId)
+
+    expect(newScroller.scrollTop).toBe(300)
+    expect(newScroller.scrollLeft).toBe(30)
+    expect(oldScroller.scrollTop).toBe(50)
+  })
 })

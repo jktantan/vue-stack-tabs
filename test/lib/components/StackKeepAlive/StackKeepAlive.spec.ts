@@ -299,6 +299,38 @@ describe('StackKeepAlive', () => {
     expect(pageMountedCount).toBe(1)
   })
 
+  it('pageResolver 在无关重渲染时复用解析结果，不新建 VNode', async () => {
+    addPageMock.mockReturnValue(WrappedPageRendering as Component)
+    const pageResolver = vi.fn(() => FallbackPage)
+    const wrapper = mountKeepAlive('stack-tab-swap', pageResolver)
+    await nextTick()
+
+    expect(pageResolver).toHaveBeenCalledTimes(1)
+    const firstVNode = wrapper.findComponent(WrappedPageRendering).props('vnode')
+
+    await wrapper.setProps({ transitionName: 'another-transition' })
+    await nextTick()
+
+    expect(pageResolver).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(WrappedPageRendering).props('vnode')).toBe(firstVNode)
+  })
+
+  it('pageResolver 依赖的响应式状态变化时会重新解析', async () => {
+    addPageMock.mockReturnValue(WrappedPageRendering as Component)
+    const allowed = ref(false)
+    const pageResolver = vi.fn(() => (allowed.value ? FallbackPage : BareFallbackPage))
+    const wrapper = mountKeepAlive('stack-tab-swap', pageResolver)
+    await nextTick()
+
+    expect(wrapper.find('[data-test="bare-fallback"]').exists()).toBe(true)
+
+    allowed.value = true
+    await nextTick()
+
+    expect(wrapper.find('[data-test="page-fallback"]').exists()).toBe(true)
+    expect(pageResolver).toHaveBeenCalledTimes(2)
+  })
+
   it('把页面转场配置传给 transition', () => {
     const wrapper = mountKeepAlive('custom-transition')
     const transition = wrapper.find('[data-test="transition-stub"]')

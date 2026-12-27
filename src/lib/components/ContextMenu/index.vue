@@ -18,49 +18,12 @@
     @keydown="handleMenuKeydown"
   >
     <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--reload stack-tab__icon--mask"
-      :title="t('VueStackTab.reload')"
-      :disabled="!tabItem.refreshable"
-      @click="handleMenuItemClick(() => refreshTab(tabItem.id))"
-    />
-    <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--reload-all stack-tab__icon--mask"
-      :title="t('VueStackTab.reloadAll')"
-      @click="handleMenuItemClick(refreshAllTabs)"
-    />
-    <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--close stack-tab__icon--mask"
-      :title="t('VueStackTab.close')"
-      :disabled="!tabItem.closable"
-      @click="handleMenuItemClick(() => closeTab(tabItem.id))"
-    />
-    <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--close-lefts stack-tab__icon--mask"
-      :title="t('VueStackTab.closeLeft')"
-      :disabled="index <= 0"
-      @click="handleMenuItemClick(() => removeLeftTabs(tabItem.id))"
-    />
-    <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--close-rights stack-tab__icon--mask"
-      :title="t('VueStackTab.closeRight')"
-      :disabled="index >= max - 1"
-      @click="handleMenuItemClick(() => removeRightTabs(tabItem.id))"
-    />
-    <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--close-others stack-tab__icon--mask"
-      :title="t('VueStackTab.closeOthers')"
-      @click="handleMenuItemClick(() => removeOtherTabs(tabItem.id))"
-    />
-    <context-menu-item
-      icon="stack-tab__icon stack-tab__icon--close-all stack-tab__icon--mask"
-      :title="t('VueStackTab.closeAll')"
-      @click="handleMenuItemClick(closeAllTabs)"
-    />
-    <context-menu-item
-      v-if="tabItem.iframe && tabItem.url"
-      icon="stack-tab__icon stack-tab__icon--open stack-tab__icon--mask"
-      :title="t('VueStackTab.openInNewWindow')"
-      @click="handleMenuItemClick(() => openInNewWindow(tabItem.id))"
+      v-for="item in builtinMenuItems"
+      :key="item.key"
+      :icon="item.icon"
+      :title="item.title"
+      :disabled="item.disabled"
+      @click="handleMenuItemClick(item.action)"
     />
     <div
       v-if="contextMenu !== undefined && contextMenu.length > 0"
@@ -81,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, reactive, nextTick } from 'vue'
+import { computed, ref, onMounted, reactive, nextTick } from 'vue'
 import type { ITabItem, IContextMenu } from '../../model/TabModel'
 import { useI18n } from 'vue-i18n-lite'
 import { getMaxZIndex, invalidateZIndexCache } from '../../utils/scrollUtils'
@@ -121,6 +84,79 @@ const menuElementRef = ref<HTMLElement>()
 const menuPosition = reactive({ left: props.left, top: props.top })
 const { closeTab, closeAllTabs, refreshTab, refreshAllTabs, openInNewWindow } = useTabActions()
 const { removeLeftTabs, removeRightTabs, removeOtherTabs } = useTabPanel()
+
+interface BuiltinMenuItem {
+  key: string
+  icon: string
+  title: string
+  disabled?: boolean
+  action: () => void
+}
+
+const getIconClass = (name: string) =>
+  `stack-tab__icon stack-tab__icon--${name} stack-tab__icon--mask`
+
+/** 内置菜单项：集中声明顺序、图标、禁用条件与回调，模板只负责渲染。 */
+const builtinMenuItems = computed<BuiltinMenuItem[]>(() => {
+  const tab = props.tabItem
+  const items: BuiltinMenuItem[] = [
+    {
+      key: 'reload',
+      icon: getIconClass('reload'),
+      title: t('VueStackTab.reload'),
+      disabled: !tab.refreshable,
+      action: () => refreshTab(tab.id)
+    },
+    {
+      key: 'reloadAll',
+      icon: getIconClass('reload-all'),
+      title: t('VueStackTab.reloadAll'),
+      action: () => refreshAllTabs()
+    },
+    {
+      key: 'close',
+      icon: getIconClass('close'),
+      title: t('VueStackTab.close'),
+      disabled: !tab.closable,
+      action: () => closeTab(tab.id)
+    },
+    {
+      key: 'closeLeft',
+      icon: getIconClass('close-lefts'),
+      title: t('VueStackTab.closeLeft'),
+      disabled: props.index <= 0,
+      action: () => removeLeftTabs(tab.id)
+    },
+    {
+      key: 'closeRight',
+      icon: getIconClass('close-rights'),
+      title: t('VueStackTab.closeRight'),
+      disabled: props.index >= props.max - 1,
+      action: () => removeRightTabs(tab.id)
+    },
+    {
+      key: 'closeOthers',
+      icon: getIconClass('close-others'),
+      title: t('VueStackTab.closeOthers'),
+      action: () => removeOtherTabs(tab.id)
+    },
+    {
+      key: 'closeAll',
+      icon: getIconClass('close-all'),
+      title: t('VueStackTab.closeAll'),
+      action: () => closeAllTabs()
+    }
+  ]
+  if (tab.iframe && tab.url) {
+    items.push({
+      key: 'openInNewWindow',
+      icon: getIconClass('open'),
+      title: t('VueStackTab.openInNewWindow'),
+      action: () => openInNewWindow(tab.id)
+    })
+  }
+  return items
+})
 
 /** 菜单挂载时计算一次 z-index；菜单打开期间层叠关系不会变化。 */
 const menuZIndexValue = ref(0)

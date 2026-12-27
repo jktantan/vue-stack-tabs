@@ -11,10 +11,11 @@
   - 不负责 transition、keep-alive、TabHeader、iframe 或 session 初始化
 -->
 <script lang="ts" setup>
-import { shallowRef, watch } from 'vue'
-import type { DefineComponent, VNode } from 'vue'
+import { computed, h, isVNode, shallowRef, watch } from 'vue'
+import type { Component, DefineComponent, VNode } from 'vue'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import useTabPanel from '../../hooks/useTabPanel'
+import type { StackTabsPageResolver } from '../../model/PageResolver'
 import { getEmptyPlaceholderComponent } from './emptyPlaceholder'
 
 interface StackCacheRendererProps {
@@ -22,12 +23,15 @@ interface StackCacheRendererProps {
   route: RouteLocationNormalizedLoaded
   /** 当前路由匹配到的组件 VNode，可能为空 / VNode of the component matched by the route, may be null */
   component?: VNode | null
+  /** 可选的页签内容解析器，按路由替换渲染内容 / Optional resolver overriding the rendered page per route */
+  pageResolver?: StackTabsPageResolver
 }
 
 interface StackCacheRendererSlotProps {
   wrappedComponent: DefineComponent
   activeCacheKey: string
   component?: VNode | null
+  vnode?: VNode | null
 }
 
 const props = defineProps<StackCacheRendererProps>()
@@ -44,6 +48,37 @@ const getComponentIdentity = (component?: VNode | null): unknown => {
   return component?.type ?? component
 }
 
+/**
+ * 只为显式声明了 `route` prop 的解析结果注入路由，避免把对象透传到 DOM 或多根组件。
+ * 返回 VNode 时由调用方自行控制 props，不在此处追加。
+ */
+const getPageResolverProps = (
+  component: Component,
+  route: RouteLocationNormalizedLoaded
+): Record<string, unknown> => {
+  const declaredProps = (component as { props?: unknown }).props
+  if (Array.isArray(declaredProps) && declaredProps.includes('route')) {
+    return { route }
+  }
+  if (
+    declaredProps &&
+    typeof declaredProps === 'object' &&
+    Object.prototype.hasOwnProperty.call(declaredProps, 'route')
+  ) {
+    return { route }
+  }
+  return {}
+}
+
+// 在 computed 中解析并缓存 VNode：无关的父级重渲染复用同一 VNode，避免缓存页反复
+// cloneVNode；同时保留对 route、pageResolver 及其内部响应式依赖的跟踪。
+const resolvedVNode = computed<VNode | null | undefined>(() => {
+  const route = props.route
+  const resolved = props.pageResolver?.(route)
+  if (!resolved) return props.component
+  return isVNode(resolved) ? resolved : h(resolved, getPageResolverProps(resolved, route))
+})
+
 watch(
   [() => props.route.fullPath, () => getComponentIdentity(props.component), () => refreshKey.value],
   () => {
@@ -58,5 +93,6 @@ watch(
     :wrapped-component="wrappedComponent"
     :active-cache-key="activeCacheKey"
     :component="component"
+    :vnode="resolvedVNode"
   />
 </template>

@@ -68,6 +68,30 @@ describe('PageLoading accessibility', () => {
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
+  it('同一标签并发打开多次 loading 时，关闭其中一次仍保持显示，全部关闭后才隐藏', async () => {
+    const emitter = mitt()
+    const wrapper = mount(PageLoading, {
+      props: { tabId: 'tab-1' },
+      global: { provide: { [tabEmitterKey as symbol]: emitter } }
+    })
+
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: true })
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: true })
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: false })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: false })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+
+    // 多余的 false 不应把计数压成负数，影响下一次正常打开。
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: false })
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: 'tab-1', value: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+  })
+
   it('从受控切换为事件驱动时开始监听，并在卸载后取消', async () => {
     const emitter = mitt()
     const onSpy = vi.spyOn(emitter, 'on')

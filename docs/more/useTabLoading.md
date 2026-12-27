@@ -12,7 +12,7 @@ const { openTabLoading, closeTabLoading } = useTabLoading()
 Call it inside a page component rendered by `<VueStackTabs>`. The hook resolves the owning tab from the page context provided by the library's cache wrapper; called outside a tab page — for example in the layout that hosts the tabs — there is no target, and the overlay never appears.
 :::
 
-The overlay is rendered per tab: it covers the current tab's page only, other tabs stay interactive, and the tab bar keeps working. Closing the tab or unmounting the page clears it automatically, so no manual cleanup is needed.
+The overlay is rendered per tab: it covers the current tab's page only, other tabs stay interactive, and the tab bar keeps working. Each hook instance counts its own open/close pairs, and concurrent callers on the same tab are isolated from one another, so closing one request does not hide the overlay while another is still pending. Unmounting a component clears any loading state it left open.
 
 ## Difference from navigation loading
 
@@ -21,13 +21,13 @@ When `openTab()` or a route navigation is still loading the target page chunk, `
 
 ## openTabLoading
 
-Show the overlay above the current tab's page.
+Show the overlay above the current tab's page. Every call increments the current hook instance's pending count; a second call before the first is closed keeps the overlay visible.
 
 **Call:** `openTabLoading()`
 
 ## closeTabLoading
 
-Hide the overlay.
+Close one pending call on the current hook instance and hide the overlay once that instance's count reaches zero. Extra calls without a matching `openTabLoading()` are ignored.
 
 **Call:** `closeTabLoading()`
 
@@ -61,7 +61,7 @@ See the [live demo](../demo.md): open _Open the loading demo_ from the console a
 
 ## API
 
-| Method              | Description                         |
-| ------------------- | ----------------------------------- |
-| `openTabLoading()`  | Show the overlay in the current tab |
-| `closeTabLoading()` | Hide the overlay in the current tab |
+| Method              | Description                                               |
+| ------------------- | --------------------------------------------------------- |
+| `openTabLoading()`  | Add one pending loading task to the current tab's overlay |
+| `closeTabLoading()` | Close one pending task; hide the overlay when none remain |

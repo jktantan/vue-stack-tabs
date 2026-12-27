@@ -13,17 +13,28 @@ export default () => {
   const emitter = useTabEmitter()
   const pageContext = resolveTabPageContext()
   const getTabId = () => pageContext?.tabId ?? ''
+  // 每个 Hook 实例独立计数：重复 open 不重复通知，只有最后一次 close 才隐藏，
+  // 避免同一标签内多个异步任务或组件互相清理 loading 遮罩。
+  let pendingCount = 0
+  const emitLoading = (value: boolean) => {
+    emitter.emit(TabEventType.PAGE_LOADING, { tId: getTabId(), value })
+  }
   onUnmounted(() => {
-    closeTabLoading()
+    if (pendingCount === 0) return
+    pendingCount = 0
+    emitLoading(false)
   })
   /** 显示加载遮罩 */
   const openTabLoading = () => {
-    emitter.emit(TabEventType.PAGE_LOADING, { tId: getTabId(), value: true })
+    pendingCount += 1
+    if (pendingCount === 1) emitLoading(true)
   }
 
   /** 隐藏加载遮罩 */
   const closeTabLoading = () => {
-    emitter.emit(TabEventType.PAGE_LOADING, { tId: getTabId(), value: false })
+    if (pendingCount === 0) return
+    pendingCount -= 1
+    if (pendingCount === 0) emitLoading(false)
   }
   return { openTabLoading, closeTabLoading }
 }

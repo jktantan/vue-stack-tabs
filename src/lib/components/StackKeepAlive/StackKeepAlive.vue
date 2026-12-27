@@ -12,9 +12,6 @@
   - 不负责 TabHeader、iframe、session 初始化或 openTab/closeTab API
 -->
 <script lang="ts" setup>
-import { h, isVNode } from 'vue'
-import type { Component, VNode } from 'vue'
-import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import useTabPanel from '../../hooks/useTabPanel'
 import type { StackTabsPageResolver } from '../../model/PageResolver'
 import StackCacheRenderer from './StackCacheRenderer.vue'
@@ -32,7 +29,7 @@ interface StackKeepAliveProps {
   pageResolver?: StackTabsPageResolver
 }
 
-const props = withDefaults(defineProps<StackKeepAliveProps>(), {
+withDefaults(defineProps<StackKeepAliveProps>(), {
   transitionName: 'stack-tab-swap',
   pageResolver: undefined
 })
@@ -45,41 +42,6 @@ const emit = defineEmits<{
 
 const { caches, getPageRefreshVersion } = useTabPanel()
 
-/**
- * 只为显式声明了 `route` prop 的解析结果注入路由，避免把对象透传到 DOM 或多根组件。
- * 返回 VNode 时由调用方自行决定 props，不在此处追加。
- */
-const getPageResolverProps = (
-  component: Component,
-  route: RouteLocationNormalizedLoaded
-): Record<string, unknown> => {
-  const declaredProps = (component as { props?: unknown }).props
-  if (Array.isArray(declaredProps) && declaredProps.includes('route')) {
-    return { route }
-  }
-  if (
-    declaredProps &&
-    typeof declaredProps === 'object' &&
-    Object.prototype.hasOwnProperty.call(declaredProps, 'route')
-  ) {
-    return { route }
-  }
-  return {}
-}
-
-const resolvePageVNode = (
-  route: RouteLocationNormalizedLoaded,
-  component?: VNode | null
-): VNode | null | undefined => {
-  const resolved = props.pageResolver?.(route)
-
-  if (!resolved) {
-    return component
-  }
-
-  return isVNode(resolved) ? resolved : h(resolved, getPageResolverProps(resolved, route))
-}
-
 /** 页面组件加载完成时向父组件转发（携带页面身份，便于只清理对应页面的 pending） */
 const emitLoaded = (payload?: PageLoadedPayload) => {
   if (payload) emit('loaded', payload)
@@ -90,16 +52,17 @@ const emitLoaded = (payload?: PageLoadedPayload) => {
 <template>
   <router-view v-slot="{ Component, route }">
     <StackCacheRenderer
-      v-slot="{ wrappedComponent, activeCacheKey, component }"
+      v-slot="{ wrappedComponent, activeCacheKey, vnode }"
       :route="route"
       :component="Component"
+      :page-resolver="pageResolver"
     >
       <transition :name="transitionName" appear mode="out-in">
         <keep-alive :include="caches">
           <component
             :is="wrappedComponent"
             :key="activeCacheKey"
-            :vnode="resolvePageVNode(route, component)"
+            :vnode="vnode"
             :refresh-version="getPageRefreshVersion(activeCacheKey)"
             :transition-name="transitionName"
             @on-loaded="emitLoaded"

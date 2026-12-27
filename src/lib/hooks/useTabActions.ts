@@ -1,5 +1,5 @@
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
-import type { LocationQueryRaw } from 'vue-router'
+import type { LocationQueryRaw, Router } from 'vue-router'
 import { defu } from 'defu'
 import useTabPanel from './useTabPanel'
 import { createId, encodeTabInfo } from '../utils/tabInfoEncoder'
@@ -27,9 +27,7 @@ import { resolveStackTabsRuntimeContext, type StackTabsRuntimeContext } from './
  * - activeTab(id, isRoute?) 激活标签
  * - reset() 重置（关闭所有）
  */
-export default function useTabActions(providedRuntimeContext?: StackTabsRuntimeContext) {
-  const router = useRouter()
-  const runtimeContext = providedRuntimeContext ?? resolveStackTabsRuntimeContext()
+function createTabActions(runtimeContext: StackTabsRuntimeContext, router: Router) {
   const {
     active,
     updateTabTitle,
@@ -256,4 +254,20 @@ export default function useTabActions(providedRuntimeContext?: StackTabsRuntimeC
     getWrapper,
     openInNewWindow
   }
+}
+
+type TabActionsApi = ReturnType<typeof createTabActions>
+
+const tabActionsByContext = new WeakMap<StackTabsRuntimeContext, TabActionsApi>()
+
+export default function useTabActions(
+  providedRuntimeContext?: StackTabsRuntimeContext
+): TabActionsApi {
+  const runtimeContext = providedRuntimeContext ?? resolveStackTabsRuntimeContext()
+  const cachedActions = tabActionsByContext.get(runtimeContext)
+  if (cachedActions) return cachedActions
+
+  const actions = createTabActions(runtimeContext, useRouter())
+  tabActionsByContext.set(runtimeContext, actions)
+  return actions
 }
