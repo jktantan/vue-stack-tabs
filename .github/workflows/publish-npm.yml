@@ -1,0 +1,101 @@
+# 发布到 npmjs：仅在 GitHub Release 以 published 事件发布时触发，不在 push / PR 时发布。
+#
+# - prerelease（Release 勾选 "Set as a pre-release"）：版本门禁跳过发布，publish job 不运行；
+# - 稳定版本：要求 package.json version 与 Release tag 都为稳定的 X.Y.Z 且彼此一致（tag 可带 v/V 前缀），
+#   校验失败会在安装依赖 / 构建 / 发布之前直接终止；
+# - 发布 job 使用最小权限（contents: read + id-token: write），并通过 npm provenance 附加构建来源证明；
+# - 前置配置见 docs/DEPLOY.md：npmjs 发布令牌需保存为仓库 Secret NPM_TOKEN。
+name: Publish to npmjs
+
+on:
+  release:
+    types: [published]
+
+# 默认只读；发布 job 单独追加 provenance 所需的 id-token: write。
+permissions:
+  contents: read
+
+# 所有发布串行执行，避免并行发布；不取消进行中的发布。
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  verify_version:
+    name: Verify release version
+    runs-on: ubuntu-latest
+    outputs:
+      should_publish: ${{ steps.gate.outputs.should_publish }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          # 锁定 Release 对应的 tag，不跟随 main 的后续提交
+          ref: refs/tags/${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # 与本地开发保持一致（@tsconfig/node26 / @types/node 26）
+          node-version: 26
+
+      - name: Verify release version
+        id: gate
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: node scripts/verify-release-version.mjs
+
+  publish:
+    name: Publish to npmjs
+    needs: verify_version
+    # prerelease 或校验失败时不会进入发布 job
+    if: needs.verify_version.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm provenance 通过 GitHub OIDC 签名，需要 id-token: write
+      id-token: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # 与本地开发保持一致（@tsconfig/node26 / @types/node 26）
+          node-version: 26
+          cache: pnpm
+          # 写入指向 npmjs 的 .npmrc（NODE_AUTH_TOKEN 由发布步骤注入）
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 发布前质量门禁：lint、stylelint、单测、类型检查、主项目构建、库构建、声明文件检查、tarball 打包验证
+      - name: Release checks
+        run: pnpm run release:check
+
+      # --ignore-scripts：package.json 的 prepublishOnly 也会执行 release:check，这里已显式执行过，避免重复；
+      # --no-git-checks：发布在 tag 的 detached HEAD 上进行，分支/工作区检查由 Release 门禁替代；
+      # --provenance 依赖上方的 id-token: write；令牌只通过 NODE_AUTH_TOKEN 注入本步骤，不写入仓库。
+      - name: Publish to npmjs
+        run: >-
+          pnpm publish
+          --access public
+          --provenance
+          --registry https://registry.npmjs.org
+          --ignore-scripts
+          --no-git-checks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

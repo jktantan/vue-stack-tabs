@@ -1,6 +1,16 @@
 # Changelog
 
-## 未发布
+## 3.4.1 (2027-01-01)
+
+### 修复
+
+- 修复导航与缓存边界问题，清理冗余配置。
+- 完善加载状态与缓存边界处理，收拢重复逻辑，并同步相关文档。
+
+### 构建与发布
+
+- 新增 GitHub Release 自动发布 npmjs 的工作流：仅在非 prerelease 的正式 Release 发布时触发，版本必须为稳定 SemVer 且 Release tag 与 `package.json` 版本一致；发布前执行 `release:check`，并启用 provenance。
+- 新增 `scripts/verify-release-version.mjs` 版本门禁脚本，并在 `docs/DEPLOY.md` 补充 npmjs 发布配置、操作步骤与排障说明。
 
 ## 3.4.0 (2026-11-25)
 
